@@ -1,5 +1,18 @@
 # 扩充评测
 
+## DeepSearch 端到端评测
+
+首轮固定 26 个场景，覆盖真实报告 10 题、长输出交接 6 场、跨会话记忆 6 场、证据不足 4 题。查看 `python -m evals.expanded.e2e_cases` 输出核对来源题号。真实报告题覆盖现有五份原始报告共 15 个金标页。现有金标页用于定位原文，正式打分前还需标注每条必需结论及原句。
+
+第一阶段运行真实报告路径。使用已配置的生成模型和本地 v2 BGE 索引，经 FastAPI 任务、审批和轨迹接口执行。先跑独立试题 D033，再运行 10 道正式报告题：
+
+```powershell
+.venv/Scripts/python.exe -X utf8 -m evals.expanded.e2e_baseline --pilot --output evals/results/e2e-pilot
+.venv/Scripts/python.exe -X utf8 -m evals.expanded.e2e_baseline --output evals/results/e2e-baseline
+```
+
+每次指定一个新目录。运行会保存索引校验值、输入题单、健康检查、独立 SQLite 检查点与记忆库、任务轨迹、逐题结果以及成功生成的报告。连接错误或超时会结束本轮并保留已有产物。报告、交接、记忆和缺证据分别统计；当前驱动覆盖报告路径，其余 16 个场景已锁定来源题号。核验节点的效果以基线完成后的配对实验为准。
+
 这套开发回归评测包含 120 道检索题、120 段合成对话和 120 个跨会话场景。检索使用固定 JSONL，上下文和记忆场景由脚本确定性生成。现有评测入口继续提供原始基线。
 
 从仓库根目录使用项目 Python 运行以下脚本。检索需要本地 BGE-small-zh-v1.5 ONNX 及 data/index_local 和 data/index_v3_local，切块口径见下表。其余脚本无需生成模型。memory_scope.py 读取 memory_eval.py 生成的场景。逐题产物写入 evals/results/expanded。
