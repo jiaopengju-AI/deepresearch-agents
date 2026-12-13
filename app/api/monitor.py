@@ -75,7 +75,7 @@ class ToolMonitor:
                 thread_id = get_thread_context()
                 manager_loop = self.websocket_manager.loop
 
-                if manager_loop and thread_id:
+                if thread_id and manager_loop and manager_loop.is_running():
                     self._send_to_websocket(payload, thread_id, manager_loop)
             except Exception as e:
                 print(f"[Monitor] WebSocket send failed: {e}")

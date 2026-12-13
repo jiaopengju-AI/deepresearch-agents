@@ -60,6 +60,8 @@ async def lifespan(_app: FastAPI):
         if queue:
             await queue.client.aclose()
         _app.state.queue = None
+        if manager.loop is loop:
+            manager.loop = None
 
 
 # 当前文件位于 app/api/server.py，运行时目录统一收敛到 app 目录
