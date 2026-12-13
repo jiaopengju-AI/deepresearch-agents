@@ -12,6 +12,7 @@ import re
 import shutil
 import uuid
 from contextlib import asynccontextmanager
+from datetime import datetime
 from pathlib import Path
 from typing import List
 
@@ -126,6 +127,8 @@ async def enqueue(thread_id, payload, *, approval=False):
     if not re.fullmatch(r"[a-zA-Z0-9_-]{1,128}", thread_id):
         raise HTTPException(422, "无效的会话编号")
     job_id = await app.state.queue.submit(thread_id, payload, approval=approval)
+    if job_id == "limited":
+        raise HTTPException(429, "本分钟提交次数已达上限")
     if job_id == "full":
         raise HTTPException(429, "任务队列已满，请稍后重试")
     if job_id == "busy":
@@ -517,7 +520,6 @@ async def stream_events(websocket, queue, thread_id):
                 for cursor, fields in events:
                     payload = json.loads(fields["payload"])
                     if "timestamp" not in payload:
-                        from datetime import datetime
                         millis = int(cursor.split("-")[0])
                         payload["timestamp"] = datetime.fromtimestamp(millis / 1000).isoformat()
                     await websocket.send_json({**payload, "event_id": cursor})

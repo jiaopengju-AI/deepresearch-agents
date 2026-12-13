@@ -18,6 +18,12 @@ else
        or status == 'waiting_approval' then return 'busy' end
 end
 if redis.call('XLEN', KEYS[2]) >= tonumber(ARGV[5]) then return 'full' end
+if ARGV[3] == 'start' and tonumber(ARGV[6]) > 0 then
+    if tonumber(redis.call('GET', KEYS[3]) or '0') >= tonumber(ARGV[6]) then
+        return 'limited'
+    end
+    if redis.call('INCR', KEYS[3]) == 1 then redis.call('EXPIRE', KEYS[3], 60) end
+end
 local id = redis.call('XADD', KEYS[2], '*', 'thread', ARGV[1])
 if ARGV[3] == 'start' then
     redis.call('DEL', KEYS[1])
@@ -43,6 +49,8 @@ redis.call('XDEL', KEYS[2], id)
 redis.call('HSET', KEYS[1], 'status', 'cancelled')
 redis.call('HDEL', KEYS[1], 'request', 'resume')
 redis.call('EXPIRE', KEYS[1], ARGV[2])
+redis.call('XADD', KEYS[3], 'MAXLEN', '~', 512, '*', 'payload', ARGV[3])
+redis.call('EXPIRE', KEYS[3], ARGV[2])
 return 'cancelled'
 """
 
@@ -84,6 +92,7 @@ class TaskQueue:
         self.prefix = settings.task_namespace
         self.stream = f"{self.prefix}:jobs"
         self.model_limit = settings.task_model_concurrency
+        self.per_minute = settings.task_submissions_per_minute
         self.capacity = settings.task_capacity
         self.ttl = settings.task_retention_seconds
 
@@ -102,13 +111,17 @@ class TaskQueue:
 
     async def submit(self, thread, payload, *, approval=False):
         return await self.client.eval(
-            SUBMIT, 2, self.state(thread), self.stream, thread, uuid4().hex,
-            "approve" if approval else "start", json.dumps(payload), self.capacity,
+            SUBMIT, 3, self.state(thread), self.stream,
+            f"{self.prefix}:rate:{payload.get('user_id', 'default_user')}",
+            thread, uuid4().hex,
+            "approve" if approval else "start", json.dumps(payload), self.capacity, self.per_minute,
         )
 
     async def cancel(self, thread):
         return await self.client.eval(
-            CANCEL, 2, self.state(thread), self.stream, GROUP, self.ttl,
+            CANCEL, 3, self.state(thread), self.stream, self.events(thread), GROUP, self.ttl,
+            json.dumps({"type": "monitor_event", "event": "task_cancelled",
+                        "message": "任务已取消", "data": {}}),
         )
 
     async def update(self, thread, entry, consumer, action, event=None):

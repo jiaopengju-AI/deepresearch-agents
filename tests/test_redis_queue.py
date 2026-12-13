@@ -17,7 +17,7 @@ REQUEST = {"query": "test", "user_id": "alice"}
 
 @pytest.fixture
 async def queue():
-    settings = Settings(redis_url=os.environ["TEST_REDIS_URL"], task_capacity=3,
+    settings = Settings(redis_url=os.environ["TEST_REDIS_URL"], task_capacity=3, task_submissions_per_minute=0,
                         task_namespace="test_" + uuid4().hex)
     queue = TaskQueue(settings)
     await queue.setup()
@@ -38,6 +38,22 @@ async def test_concurrent_admission(queue):
     assert await queue.cancel("same") == "cancelled"
     assert await queue.client.xlen(queue.stream) == 2
     assert await queue.cancel("same") == "missing"
+    events = await queue.client.xrange(queue.events("same"))
+    assert json.loads(events[-1][1]["payload"])["event"] == "task_cancelled"
+
+
+async def test_limit_is_per_user_and_exempts_approvals(queue):
+    queue.per_minute = 1
+    await queue.submit("first", REQUEST)
+    assert await queue.submit("second", REQUEST) == "limited"
+    assert await queue.submit("other", {**REQUEST, "user_id": "bob"}) != "limited"
+
+    async def pause(*args, **kwargs):
+        return "waiting_approval"
+
+    await Worker(queue, pause).once()
+    assert await queue.submit("first", {"approved": True}, approval=True) != "limited"
+    assert 0 < await queue.client.ttl(queue.prefix + ":rate:alice") <= 60
 
 
 async def test_approval_is_persisted_and_resumed_once(queue):
