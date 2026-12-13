@@ -130,6 +130,8 @@ uv run python -m pytest -q tests/test_redis_queue.py
 
 [Redis 并发压测与故障回归](evals/expanded/queue_bench.md)覆盖 10、50、100、200 个突发请求。单机模拟 50 毫秒模型调用时，200 个请求在容量 256 下全部完成，Redis 版完成吞吐为 36.36 个/秒，进程内为 38.67 个/秒。默认容量 64 下每轮接收并完成 74 个，其余 126 个返回 429，未完成任务峰值为 64。
 
+[扩容与 API 重启对照](evals/expanded/queue_bench.md)中，已接收的 96 个模拟任务在 API 进程异常退出后，进程内模式保留 0 个，Redis 与 Worker 存活时保留并完成 96 个。两组同时增加执行名额均能提高吞吐，Redis 组从 2 个 Worker 的 36.52 个/秒升至 8 个 Worker 的 144.48 个/秒，模型并发额度同步增加。
+
 ## 评测
 
 ### 扩充评测结果
