@@ -1,4 +1,5 @@
 """Closed-loop HTTP load, worker scaling and API process loss on an isolated Redis."""
+import argparse
 import asyncio
 import json
 import math
@@ -35,16 +36,36 @@ async def submit(http, count):
     return accepted, elapsed, sorted(latencies)[math.ceil(count * .95) - 1]
 
 
-async def measure(mode, slots, crash=False):
+async def sustained(http, previous, seconds=10):
+    latencies = []
+    start = time.perf_counter()
+
+    async def sender():
+        while time.perf_counter() - start < seconds:
+            tick = time.perf_counter()
+            response = await http.post("/api/task", json={"thread_id": uuid4().hex, "query": "fixture"})
+            response.raise_for_status()
+            latencies.append(1000 * (time.perf_counter() - tick))
+
+    await asyncio.gather(*(sender() for _ in range(16)))
+    duration = time.perf_counter() - start
+    outstanding = (await http.get("/_benchmark")).json()[0]
+    assert outstanding == previous + len(latencies)
+    return dict(accepted=len(latencies), submit_s=round(duration, 3),
+                submit_qps=round(len(latencies) / duration, 2),
+                p95_ms=round(sorted(latencies)[math.ceil(len(latencies) * .95) - 1], 2))
+
+
+async def measure(mode, slots, crash=False, admission=False):
     redis_mode = mode == "redis"
     ctx = mp.get_context("spawn")
-    os.environ.update(TASK_BACKEND=mode, TASK_CAPACITY="2048",
+    os.environ.update(TASK_BACKEND=mode, TASK_CAPACITY="100000" if admission else "2048",
                       TASK_NAMESPACE="scale_" + uuid4().hex, TASK_MODEL_CONCURRENCY=str(slots),
                       TASK_SUBMISSIONS_PER_MINUTE="0", REDIS_URL=os.environ["TEST_REDIS_URL"])
     get_settings.cache_clear()
     queue = TaskQueue(get_settings())
     stop = ctx.Event()
-    gate = ctx.RawValue('b', 0) if crash else None
+    gate = ctx.RawValue('b', 0) if crash or admission else None
     children = []
     listeners = []
 
@@ -80,6 +101,13 @@ async def measure(mode, slots, crash=False):
         process, http = api()
         async with http:
             (await http.get("/_benchmark")).raise_for_status()
+            if admission:
+                previous = 0
+                for repeat in range(1, 4):
+                    row = await sustained(http, previous)
+                    previous += row["accepted"]
+                    print(json.dumps(dict(mode=mode, test="admission", repeat=repeat, **row)), flush=True)
+                return
             if redis_mode:
                 ready = [ctx.Event() for _ in range(slots)]
                 for flag in ready:
@@ -116,7 +144,7 @@ async def measure(mode, slots, crash=False):
                                       submit_qps=round(len(ids) / duration, 2), p95_ms=round(p95, 2),
                                       jobs_s=round(completed / (end - start), 2))), flush=True)
     finally:
-        if gate is not None:
+        if gate is not None and not admission:
             gate.value = 1
         stop.set()
         for child in children:
@@ -134,6 +162,12 @@ async def measure(mode, slots, crash=False):
 
 
 async def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--admission", action="store_true", help="Pause execution and measure only admission")
+    if parser.parse_args().admission:
+        for mode in ["local", "redis"]:
+            await measure(mode, 2, admission=True)
+        return
     for mode in ["local", "redis"]:
         await measure(mode, 2, crash=True)
     for slots in (2, 8):
