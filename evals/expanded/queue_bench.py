@@ -20,7 +20,10 @@ from app.config import get_settings
 
 class FixedModel:
     async def ainvoke(self, messages):
-        await asyncio.sleep(.05)
+        start = time.perf_counter()
+        await asyncio.to_thread(time.sleep, .05)
+        if time.perf_counter() - start < .05:
+            raise RuntimeError("Model fixture returned before its 50 ms deadline")
 
 
 async def simulate(query, thread, user, resume=None):
@@ -43,6 +46,8 @@ def consume(ready, stop):
 
 
 def serve(listener, stop):
+    import sys
+    sys.stdout = sys.stderr
     from app.api import server
 
     async def run():
@@ -122,6 +127,9 @@ async def burst(http, queue, processes, count, redis_mode):
     else:
         results = (await http.get("/_completed")).json()
         completed = sum(thread in results for thread in accepted)
+    if (not accepted or (queue.capacity >= count and len(accepted) != count)
+            or completed != len(accepted) or completed / elapsed > 40.0):
+        raise RuntimeError("Missing completions or invalid fixture timing")
     outstanding, waiting, rss = map(max, zip(*samples))
     return dict(n=count, accepted=len(accepted), rejected=count-len(accepted), completed=completed,
                 submit_qps=round(count / (submitted - start), 1),
