@@ -8,12 +8,16 @@ Agent 执行过程监控模块
 import asyncio
 import builtins
 import datetime
+from contextvars import ContextVar
 from typing import Any, Optional
 
 from fastapi import WebSocket
 
 from app.api.context import get_thread_context
 from app.observability.tracer import get_current_tracer
+
+
+event_sink = ContextVar("event_sink", default=None)
 
 
 class ToolMonitor:
@@ -63,7 +67,10 @@ class ToolMonitor:
         except Exception as exc:  # noqa: BLE001
             print(f"[Monitor] trace write failed: {exc}")
 
-        if self.websocket_manager:
+        sink = event_sink.get()
+        if sink is not None:
+            sink(payload)
+        elif self.websocket_manager:
             try:
                 thread_id = get_thread_context()
                 manager_loop = self.websocket_manager.loop
