@@ -83,6 +83,7 @@ class TaskQueue:
                                      socket_connect_timeout=3, socket_timeout=5)
         self.prefix = settings.task_namespace
         self.stream = f"{self.prefix}:jobs"
+        self.model_limit = settings.task_model_concurrency
         self.capacity = settings.task_capacity
         self.ttl = settings.task_retention_seconds
 

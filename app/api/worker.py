@@ -4,6 +4,7 @@ import json
 import logging
 from uuid import uuid4
 
+from app.agent.model_budget import model_budget
 from app.api.monitor import event_sink
 from app.api.task_queue import GROUP, TaskQueue
 from app.config import get_settings
@@ -60,6 +61,9 @@ class Worker:
         def emit(payload):
             loop.call_soon_threadsafe(events.put_nowait, payload)
 
+        budget_token = model_budget.set((
+            self.queue.client, f"{self.queue.prefix}:models", self.queue.model_limit,
+        ))
         token = event_sink.set(emit)
         try:
             task = asyncio.create_task(self.runner(
@@ -68,6 +72,7 @@ class Worker:
             ))
         finally:
             event_sink.reset(token)
+            model_budget.reset(budget_token)
 
         terminal = None
         try:

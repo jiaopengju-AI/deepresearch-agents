@@ -22,6 +22,7 @@ from langgraph.prebuilt import ToolNode, tools_condition
 from app.agent.context.hooks import compress_for_model
 from app.agent.context.strategies.v4_evidence import raw_observations
 from app.agent.graph.state import AgentState
+from app.agent.model_budget import invoke_model
 from app.config import get_settings
 
 logger = logging.getLogger(__name__)
@@ -86,7 +87,7 @@ def build_subagent(
             state.get("messages", []), system_prompt=system_prompt,
             tools=tools, version=context_version,
         )
-        response = await llm.ainvoke(messages)
+        response = await invoke_model(llm, messages)
         return {"messages": [response]}
 
     graph = StateGraph(AgentState)

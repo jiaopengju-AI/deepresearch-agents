@@ -138,3 +138,29 @@ async def test_http_and_websocket_replay(queue, monkeypatch):
             raise WebSocketDisconnect()
 
     await asyncio.wait_for(stream_events(Socket(), queue, "session"), 2)
+
+
+async def test_shared_model_limit_and_cleanup(queue):
+    from app.agent.model_budget import invoke_model, model_budget
+
+    class Model:
+        active = peak = 0
+
+        async def ainvoke(self, messages):
+            self.active += 1
+            self.peak = max(self.peak, self.active)
+            try:
+                await asyncio.sleep(0.05)
+                return messages
+            finally:
+                self.active -= 1
+
+    model = Model()
+    key = queue.prefix + ":models"
+    token = model_budget.set((queue.client, key, 2))
+    try:
+        assert await asyncio.gather(*(invoke_model(model, i) for i in range(8))) == list(range(8))
+        assert model.peak == 2
+        assert await queue.client.zcard(key) == 0
+    finally:
+        model_budget.reset(token)
