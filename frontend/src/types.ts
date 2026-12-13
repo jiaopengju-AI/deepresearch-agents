@@ -11,6 +11,7 @@ export type MonitorEventName =
 
 export interface MonitorMessage {
   type: "monitor_event";
+  event_id?: string;
   event: MonitorEventName;
   message: string;
   data: Record<string, unknown>;
@@ -22,7 +23,7 @@ export interface PongMessage {
   message: string;
 }
 
-export type SocketMessage = MonitorMessage | PongMessage;
+export type SocketMessage = MonitorMessage | PongMessage | { type: "cursor"; event_id: string };
 
 export interface TaskResponse {
   status: "started" | string;

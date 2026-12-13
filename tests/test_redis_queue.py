@@ -134,7 +134,12 @@ async def test_http_and_websocket_replay(queue, monkeypatch):
             await asyncio.sleep(5)
 
         async def send_json(self, message):
-            assert message == {"event_id": second, "event": "task_result"}
+            if message.get("type") == "cursor":
+                assert message["event_id"] == first
+                return
+            assert message["event_id"] == second
+            assert message["event"] == "task_result"
+            assert message["timestamp"]
             raise WebSocketDisconnect()
 
     await asyncio.wait_for(stream_events(Socket(), queue, "session"), 2)

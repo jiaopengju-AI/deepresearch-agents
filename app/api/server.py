@@ -29,8 +29,9 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from redis.exceptions import RedisError
 
-from app.api.task_queue import TaskQueue
 from pydantic import BaseModel
+
+from app.api.task_queue import TaskQueue
 
 from app.agent.main_agent import run_deep_agent
 from app.api.monitor import manager
@@ -503,6 +504,7 @@ async def stream_events(websocket, queue, thread_id):
         latest = await queue.client.xrevrange(stream, count=1)
         cursor = latest[0][0] if latest else "0-0"
     await websocket.accept()
+    await websocket.send_json({"type": "cursor", "event_id": cursor})
     receive = asyncio.create_task(websocket.receive_text())
     try:
         while True:
@@ -513,7 +515,12 @@ async def stream_events(websocket, queue, thread_id):
             batches = await queue.client.xread({stream: cursor}, block=500, count=64)
             for _, events in batches:
                 for cursor, fields in events:
-                    await websocket.send_json({**json.loads(fields["payload"]), "event_id": cursor})
+                    payload = json.loads(fields["payload"])
+                    if "timestamp" not in payload:
+                        from datetime import datetime
+                        millis = int(cursor.split("-")[0])
+                        payload["timestamp"] = datetime.fromtimestamp(millis / 1000).isoformat()
+                    await websocket.send_json({**payload, "event_id": cursor})
     except WebSocketDisconnect:
         pass
     finally:
