@@ -128,6 +128,8 @@ $env:TEST_REDIS_URL="redis://127.0.0.1:6379/0"
 uv run python -m pytest -q tests/test_redis_queue.py
 ```
 
+[Redis 并发压测与故障回归](evals/expanded/queue_bench.md)覆盖 10、50、100、200 个突发请求。单机模拟 50 毫秒模型调用时，200 个请求在容量 256 下全部完成，Redis 版完成吞吐为 36.36 个/秒，进程内为 38.67 个/秒。默认容量 64 下每轮接收并完成 74 个，其余 126 个返回 429，未完成任务峰值为 64。
+
 ## 评测
 
 ### 扩充评测结果
