@@ -75,6 +75,7 @@ export function useDeepAgentSession() {
 
   useEffect(() => {
     let disposed = false;
+    let cursor = "";
 
     function connect() {
       clearSocketTimers();
@@ -82,7 +83,8 @@ export function useDeepAgentSession() {
       socketRef.current?.close();
       setConnectionState(hadSocket ? "reconnecting" : "connecting");
 
-      const socket = new WebSocket(`${WS_BASE_URL}/ws/${encodeURIComponent(threadId)}`);
+      const after = cursor ? `?after=${encodeURIComponent(cursor)}` : "";
+      const socket = new WebSocket(`${WS_BASE_URL}/ws/${encodeURIComponent(threadId)}${after}`);
       socketRef.current = socket;
 
       socket.onopen = () => {
@@ -109,6 +111,9 @@ export function useDeepAgentSession() {
             return;
           }
 
+          if (payload.event_id) {
+            cursor = payload.event_id;
+          }
           if (payload.type !== "monitor_event") {
             return;
           }

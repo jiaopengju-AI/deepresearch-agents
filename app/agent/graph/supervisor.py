@@ -24,6 +24,7 @@ from langgraph.types import interrupt
 from app.agent.context.hooks import compress_for_model
 from app.agent.context.strategies.v4_evidence import ARTIFACT_KEY
 from app.agent.graph.state import AgentState
+from app.agent.model_budget import invoke_model
 from app.agent.graph.subagents import bind_tools, run_subagent
 from app.api.context import get_thread_context
 from app.config import get_settings
@@ -129,7 +130,7 @@ def build_supervisor_graph(
             state.get("messages", []), system_prompt=prompt_set.main_system_prompt,
             tools=model_tools, version=context_version,
         )
-        response = await llm.ainvoke(messages)
+        response = await invoke_model(llm, messages)
         return {"messages": [response]}
 
     async def _run_call(call: dict, decisions: dict[str, dict]) -> ToolMessage:

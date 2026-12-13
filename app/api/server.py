@@ -7,9 +7,12 @@ WebSocket 长连接。HTTP 接口只做轻量调度，真正的 Agent 执行放�
 """
 
 import asyncio
+import json
+import re
 import shutil
 import uuid
 from contextlib import asynccontextmanager
+from datetime import datetime
 from pathlib import Path
 from typing import List
 
@@ -24,8 +27,12 @@ from fastapi import (
     WebSocketDisconnect,
 )
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse
+from redis.exceptions import RedisError
+
 from pydantic import BaseModel
+
+from app.api.task_queue import TaskQueue
 
 from app.agent.main_agent import run_deep_agent
 from app.api.monitor import manager
@@ -42,7 +49,19 @@ async def lifespan(_app: FastAPI):
     loop = asyncio.get_running_loop()
     manager.set_loop(loop)
     print(f"[Server] WebSocket Manager bound to loop: {id(loop)}")
-    yield
+    settings = get_settings()
+    queue = TaskQueue(settings) if settings.task_backend == "redis" else None
+    _app.state.queue = queue
+    try:
+        if queue:
+            await queue.setup()
+        yield
+    finally:
+        if queue:
+            await queue.client.aclose()
+        _app.state.queue = None
+        if manager.loop is loop:
+            manager.loop = None
 
 
 # 当前文件位于 app/api/server.py，运行时目录统一收敛到 app 目录
@@ -98,6 +117,39 @@ class ApprovalRequest(BaseModel):
     reason: str = ""
 
 
+app.state.queue = None
+
+
+@app.exception_handler(RedisError)
+async def queue_unavailable(request, exc):
+    return JSONResponse({"detail": "任务队列暂不可用"}, status_code=503)
+
+
+async def enqueue(thread_id, payload, *, approval=False):
+    if not re.fullmatch(r"[a-zA-Z0-9_-]{1,128}", thread_id):
+        raise HTTPException(422, "无效的会话编号")
+    job_id = await app.state.queue.submit(thread_id, payload, approval=approval)
+    if job_id == "limited":
+        raise HTTPException(429, "本分钟提交次数已达上限")
+    if job_id == "full":
+        raise HTTPException(429, "任务队列已满，请稍后重试")
+    if job_id == "busy":
+        raise HTTPException(409, "会话状态不允许此操作")
+    if job_id == "missing":
+        raise HTTPException(404, "任务不存在或已过期")
+    return {"status": "queued", "thread_id": thread_id, "job_id": job_id}
+
+
+@app.get("/api/task/{thread_id}")
+async def task_status(thread_id: str):
+    queue = app.state.queue
+    if queue:
+        job_id, status = await queue.client.hmget(queue.state(thread_id), "job_id", "status")
+        if job_id:
+            return {"thread_id": thread_id, "job_id": job_id, "status": status}
+    raise HTTPException(404, "未找到队列任务")
+
+
 @app.get("/api/health")
 async def health():
     """健康检查：模型、数据库、RAG 索引、checkpointer、搜索后端。
@@ -116,6 +168,14 @@ async def health():
         "checkpoint_backend": settings.checkpoint_backend,
         "search_backend": settings.search_backend,
     }
+
+    payload["task_backend"] = settings.task_backend
+    queue = app.state.queue
+    if queue:
+        try:
+            payload["outstanding_jobs"] = await queue.client.xlen(queue.stream)
+        except RedisError:
+            payload.update(status="degraded", queue_error="redis unavailable")
 
     try:
         from app.tools.db import get_backend
@@ -211,6 +271,8 @@ async def run_task(request: TaskRequest):
     答案都会由 monitor 通过 `/ws/{thread_id}` 推送给同一会话的前端。
     """
     thread_id = request.thread_id or str(uuid.uuid4())
+    if app.state.queue:
+        return await enqueue(thread_id, request.model_dump())
 
     # 同一个 thread_id 只保留一个活跃任务，新任务会先取消旧任务，避免并发写同一会话目录
     old_task = active_tasks.get(thread_id)
@@ -238,7 +300,7 @@ async def approve_task(thread_id: str, request: ApprovalRequest):
     注意：不传 decisions/approved 时按"拒绝"处理（fail-closed）。
     """
     original_request = thread_requests.get(thread_id)
-    if original_request is None:
+    if not app.state.queue and original_request is None:
         raise HTTPException(status_code=404, detail="任务不存在或已结束")
 
     if request.decisions:
@@ -248,6 +310,9 @@ async def approve_task(thread_id: str, request: ApprovalRequest):
             "approved": bool(request.approved),
             "reason": request.reason or ("用户批准" if request.approved else "用户拒绝"),
         }
+
+    if app.state.queue:
+        return await enqueue(thread_id, resume_value, approval=True)
 
     old_task = active_tasks.get(thread_id)
     if old_task and not old_task.done():
@@ -274,6 +339,12 @@ async def cancel_task(thread_id: str):
     注意：取消会向 asyncio.Task 注入 CancelledError。若底层第三方工具正在执行不可中断
     的同步阻塞调用，任务可能需要等该调用返回后才会真正结束。
     """
+    if app.state.queue:
+        status = await app.state.queue.cancel(thread_id)
+        if status == "missing":
+            raise HTTPException(404, "无可取消的任务")
+        return {"thread_id": thread_id, "status": status}
+
     task = active_tasks.get(thread_id)
     if not task or task.done():
         active_tasks.pop(thread_id, None)
@@ -431,6 +502,36 @@ async def list_files(path: str):
     return {"files": files}
 
 
+async def stream_events(websocket, queue, thread_id):
+    stream = queue.events(thread_id)
+    cursor = websocket.query_params.get("after")
+    if not cursor or not re.fullmatch(r"[0-9]+-[0-9]+", cursor):
+        latest = await queue.client.xrevrange(stream, count=1)
+        cursor = latest[0][0] if latest else "0-0"
+    await websocket.accept()
+    await websocket.send_json({"type": "cursor", "event_id": cursor})
+    receive = asyncio.create_task(websocket.receive_text())
+    try:
+        while True:
+            if receive.done():
+                receive.result()
+                await websocket.send_json({"type": "pong"})
+                receive = asyncio.create_task(websocket.receive_text())
+            batches = await queue.client.xread({stream: cursor}, block=500, count=64)
+            for _, events in batches:
+                for cursor, fields in events:
+                    payload = json.loads(fields["payload"])
+                    if "timestamp" not in payload:
+                        millis = int(cursor.split("-")[0])
+                        payload["timestamp"] = datetime.fromtimestamp(millis / 1000).isoformat()
+                    await websocket.send_json({**payload, "event_id": cursor})
+    except WebSocketDisconnect:
+        pass
+    finally:
+        receive.cancel()
+        await asyncio.gather(receive, return_exceptions=True)
+
+
 @app.websocket("/ws/{thread_id}")
 async def websocket_endpoint(websocket: WebSocket, thread_id: str):
     """
@@ -441,6 +542,9 @@ async def websocket_endpoint(websocket: WebSocket, thread_id: str):
     receive_text 用于接收前端心跳，避免连接空闲断开。
     """
     print(f"会话向我们发起了请求，要求建立连接：{thread_id} 对应：{websocket}")
+
+    if app.state.queue:
+        return await stream_events(websocket, app.state.queue, thread_id)
 
     # 连接建立后立即按 thread_id 注册，monitor 后续才能把事件定向推给当前页面
     await manager.connect(websocket, thread_id)

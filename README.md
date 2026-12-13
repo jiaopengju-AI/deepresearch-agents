@@ -98,6 +98,40 @@ powershell -ExecutionPolicy Bypass -File scripts/dev.ps1
 - 健康检查：<http://127.0.0.1:8000/api/health>
 - 记忆：<http://127.0.0.1:8000/api/memory?user_id=default_user>
 
+### Redis 长任务队列（可选）
+
+默认 TASK_BACKEND=local。单机多进程演示使用 Redis 6.2+ 单实例、相同的 SQLite 检查点、上传目录和输出目录。先按上面的步骤安装依赖和配置模型。可以在本机用 Docker 启动一个独立 Redis。
+
+```powershell
+docker run -d --name deepsearch-queue -p 127.0.0.1:6379:6379 -v deepsearch-queue-data:/data redis:7-alpine redis-server --appendonly yes
+```
+
+在项目根目录的 .env 设置 TASK_BACKEND=redis、REDIS_URL=redis://127.0.0.1:6379/0 和 CHECKPOINT_BACKEND=sqlite。先启动一个 Worker，等 SQLite 初始化后再开第二个终端启动 API。可再启动多个 Worker，每进程同时执行一个研究任务。
+
+```powershell
+uv run python -m app.api.worker
+# 另一终端
+uv run uvicorn app.api.server:app --host 127.0.0.1 --port 8000
+```
+
+**执行链路**　POST /api/task 返回 queued、thread_id 和 job_id。GET /api/task/{thread_id} 查看该会话最新任务。Redis Lua 脚本原子判断会话占用、容量和提交限额，再将任务写入 Stream。相同会话执行中或待审批时再次提交会收到 409。容量或频率超限返回 429。健康接口的 outstanding_jobs 统计排队及执行中的任务。
+
+- TASK_CAPACITY 默认 64。TASK_SUBMISSIONS_PER_MINUTE 默认 0，可设为 10 演示从首次提交起计时的 60 秒固定窗口。按请求中的 user_id 计数，前端省略该字段时共享 default_user。此标识仅用于演示，未接入用户认证。
+- TASK_MODEL_CONCURRENCY 默认 4。主管和专家在调用模型前共享 Redis 有序集合中的名额，调用结束即释放。单次等待和执行各有 600 秒上限，异常退出后名额最长保留 630 秒。所有 Worker 使用相同配置。限额覆盖 LangGraph 主管和专家的异步模型调用。
+- Worker 在等待人工审批时保存状态并确认本次消息。POST /api/task/{thread_id}/approve 提交审批后沿用原 job_id 和会话检查点。取消接口支持排队和运行中的任务。WebSocket 自动重连携带 after 游标，补发最近约 512 条事件范围内的缺失记录。事件可能含报告、记忆和工具参数，演示环境仅绑定本机。
+- 未确认消息空闲 60 秒后可由空闲 Worker 接管。尚未开始的消息继续执行。已开始但结果未知时标记 interrupted，人工核对产物。过期 Worker 无法再向该消息提交结果，文件写入等外部动作仍需独立核对。任务终态和待审批状态默认保留 24 小时。
+
+**复现实验**　在独立 Redis 上运行以下命令。测试使用随机命名空间，按测试前缀清理。模型使用固定回复，压测任务用 20 毫秒异步等待模拟执行。双进程用例预先入队 100 个不同会话，两个进程各消费 50 个，按会话计数并检查最终状态。该用例验证任务分配和处理次数，线上吞吐及真实模型回答质量需另测。
+
+```powershell
+$env:TEST_REDIS_URL="redis://127.0.0.1:6379/0"
+uv run python -m pytest -q tests/test_redis_queue.py
+```
+
+[Redis 并发压测与故障回归](evals/expanded/queue_bench.md)覆盖 10、50、100、200 个突发请求。单机模拟 50 毫秒模型调用时，200 个请求在容量 256 下全部完成，Redis 版完成吞吐为 36.36 个/秒，进程内为 38.67 个/秒。默认容量 64 下每轮接收并完成 74 个，其余 126 个返回 429，未完成任务峰值为 64。
+
+[扩容与 API 重启对照](evals/expanded/queue_bench.md)中，已接收的 96 个模拟任务在 API 进程异常退出后，进程内模式保留 0 个，Redis 与 Worker 存活时保留并完成 96 个。两组同时增加执行名额均能提高吞吐，Redis 组从 2 个 Worker 的 36.52 个/秒升至 8 个 Worker 的 144.48 个/秒，模型并发额度同步增加。
+
 ## 评测
 
 ### 扩充评测结果

@@ -50,4 +50,5 @@ aiosqlite==0.22.1           # 异步 SQLite
 pydantic-settings==2.14.1   # 统一配置
 jinja2==3.1.6               # Prompt 模板（预留）
 pytest==9.1.1               # 测试
+redis==6.4.0
 pytest-asyncio==1.4.1       # 异步测试

@@ -49,6 +49,15 @@ class Settings(BaseSettings):
         case_sensitive=False,
     )
 
+    # Local mode starts tasks in the API process. Redis workers share a namespace.
+    task_backend: Literal["local", "redis"] = "local"
+    redis_url: str = Field(default="redis://127.0.0.1:6379/0", repr=False)
+    task_namespace: str = Field(default="deepsearch", pattern=r"^[a-zA-Z0-9_-]+$")
+    task_submissions_per_minute: int = Field(default=0, ge=0)
+    task_model_concurrency: int = Field(default=4, ge=1)
+    task_capacity: int = Field(default=64, ge=1)
+    task_retention_seconds: int = Field(default=86400, ge=60)
+
     # ---- 基础路径 ----
     data_dir: Path = PROJECT_ROOT / "data"
     output_dir: Path = PROJECT_ROOT / "app" / "output"
