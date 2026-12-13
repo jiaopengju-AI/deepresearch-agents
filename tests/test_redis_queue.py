@@ -169,3 +169,80 @@ async def test_shared_model_limit_and_cleanup(queue):
         assert await queue.client.zcard(key) == 0
     finally:
         model_budget.reset(token)
+
+
+def consume_batch(namespace):
+    async def consume():
+        settings = Settings(redis_url=os.environ["TEST_REDIS_URL"], task_namespace=namespace)
+        queue = TaskQueue(settings)
+
+        async def run(query, thread, user, resume):
+            await queue.client.hincrby(namespace + ":runs", thread, 1)
+            await asyncio.sleep(0.02)
+            monitor.report_task_result(thread)
+            return "success"
+
+        try:
+            worker = Worker(queue, run)
+            for _ in range(50):
+                assert await worker.once(2000)
+        finally:
+            await queue.client.aclose()
+
+    asyncio.run(consume())
+
+
+async def test_two_worker_processes_consume_100_jobs(queue):
+    import multiprocessing
+
+    queue.capacity = 100
+    threads = [f"job-{n}" for n in range(100)]
+    ids = await asyncio.gather(*(queue.submit(thread, REQUEST) for thread in threads))
+    assert len(set(ids)) == 100
+    ctx = multiprocessing.get_context("spawn")
+    processes = [ctx.Process(target=consume_batch, args=(queue.prefix,)) for _ in range(2)]
+    for process in processes:
+        process.start()
+    try:
+        for process in processes:
+            await asyncio.to_thread(process.join, 45)
+            assert process.exitcode == 0
+        counts = await queue.client.hgetall(queue.prefix + ":runs")
+        assert counts == {thread: "1" for thread in threads}
+        assert await queue.client.xlen(queue.stream) == 0
+        for thread in threads:
+            assert await queue.client.hget(queue.state(thread), "status") == "success"
+    finally:
+        for process in processes:
+            if process.is_alive():
+                process.terminate()
+                process.join()
+
+
+async def test_agent_runner_with_sqlite_and_fake_model(queue, monkeypatch, tmp_path):
+    from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
+    from langchain_core.messages import AIMessage
+    from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
+    from app.agent import builder, main_agent
+    from app.config import get_settings
+
+    settings = get_settings()
+    monkeypatch.setattr(settings, "checkpoint_path", tmp_path / "checkpoints.db")
+    monkeypatch.setattr(settings, "checkpoint_backend", "sqlite")
+    monkeypatch.setattr(settings, "agent_backend", "langgraph")
+    monkeypatch.setattr(settings, "trace_dir", tmp_path / "traces")
+    monkeypatch.setattr(main_agent, "project_root_path", tmp_path)
+    monkeypatch.setattr(builder, "_checkpointer", None)
+    monkeypatch.setattr(builder, "_AGENT_CACHE", {})
+    monkeypatch.setattr(builder, "model", GenericFakeChatModel(
+        messages=iter([AIMessage(content="queue-ok")])
+    ))
+    try:
+        assert isinstance(await builder.get_checkpointer(), AsyncSqliteSaver)
+        await queue.submit("runner", {"query": "", "user_id": "test"})
+        await Worker(queue, main_agent.run_deep_agent).once()
+        assert await queue.client.hget(queue.state("runner"), "status") == "success"
+        events = await queue.client.xrange(queue.events("runner"))
+        assert json.loads(events[-1][1]["payload"])["data"]["result"] == "queue-ok"
+    finally:
+        await builder.close_checkpointer()
