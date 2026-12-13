@@ -31,11 +31,16 @@ async def simulate(query, thread, user, resume=None):
     return "success"
 
 
-def consume(ready, stop):
+def consume(ready, stop, gate=None):
     async def run():
         queue = TaskQueue(get_settings())
         await queue.setup()
-        worker = Worker(queue, simulate)
+        async def run_job(*args, **kwargs):
+            while gate is not None and not gate.value:
+                await asyncio.sleep(.02)
+            return await simulate(*args, **kwargs)
+
+        worker = Worker(queue, run_job)
         ready.set()
         try:
             while not stop.is_set():
@@ -45,13 +50,13 @@ def consume(ready, stop):
     asyncio.run(run())
 
 
-def serve(listener, stop):
+def serve(listener, stop, concurrency=2, gate=None):
     import sys
     sys.stdout = sys.stderr
     from app.api import server
 
     async def run():
-        slots = asyncio.Semaphore(2)
+        slots = asyncio.Semaphore(concurrency)
         completed = set()
         running = 0
 
@@ -59,6 +64,8 @@ def serve(listener, stop):
             nonlocal running
             async with slots:
                 running += 1
+                while gate is not None and not gate.value:
+                    await asyncio.sleep(.02)
                 await simulate(query, thread, user)
                 running -= 1
                 completed.add(thread)
