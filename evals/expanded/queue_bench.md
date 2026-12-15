@@ -1,6 +1,6 @@
 # DeepSearch 单机突发请求与故障回归
 
-2026-12-13，基线 e9f8875，压测脚本 7861af3。Windows、Python 3.12.7、Redis 8.12.2 单实例、redis-py 6.4.0。原始结果见 [27 轮记录](queue_burst.jsonl)。
+2026-12-13，基线 e9f8875，压测脚本 7861af3。Windows、Python 3.12.7、Redis 8.12.2 单实例、redis-py 6.4.0。
 
 ## 接单和执行
 
@@ -41,7 +41,7 @@ uv run python -m pytest -q tests/test_redis_queue.py tests/test_queue_delivery.p
 
 ## 追加实验：吞吐上限与 API 进程退出
 
-使用同一台机器、同一模拟调用、真实 HTTP 和 Redis。原始数据见 [20 组记录](queue_scale.jsonl)。测试仅在回环地址上运行，使用随机命名空间。
+使用同一台机器、同一模拟调用、真实 HTTP 和 Redis。测试仅在回环地址上运行，使用随机命名空间。
 
 ### 执行并发与完成吞吐
 
