@@ -169,6 +169,23 @@ async def health():
         "search_backend": settings.search_backend,
     }
 
+    payload["vector_backend"] = settings.vector_backend
+    if settings.vector_backend == "qdrant":
+        from app.retrieval.service import connection, local_encoder
+        try:
+            await asyncio.to_thread(lambda: connection().get_collections())
+            payload["qdrant"] = "ok"
+            encoder = await asyncio.to_thread(local_encoder, settings.local_embedding_dir)
+            payload["encoder_dim"] = encoder.dim
+        except Exception:
+            payload.update(status="degraded", retrieval_error="Qdrant or local encoder unavailable")
+    if settings.cross_encoder_dir:
+        from app.retrieval.rerank import load_model
+        try:
+            await asyncio.to_thread(load_model, settings.cross_encoder_dir)
+            payload["cross_encoder"] = "ok"
+        except Exception:
+            payload.update(status="degraded", cross_encoder="unavailable")
     payload["task_backend"] = settings.task_backend
     queue = app.state.queue
     if queue:

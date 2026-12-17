@@ -18,6 +18,7 @@ from __future__ import annotations
 from app.rag.embedders.base import Embedder
 from app.rag.index.bm25_index import BM25Index
 from app.rag.index.vector_index import VectorIndex
+from app.retrieval.knowledge import KnowledgeIndex
 from app.rag.types import Chunk, RetrievalHit
 
 
@@ -66,7 +67,7 @@ def reciprocal_rank_fusion(
 class HybridRetriever:
     version = "v2"
 
-    def __init__(self, bm25: BM25Index, vector: VectorIndex, embedder: Embedder):
+    def __init__(self, bm25: BM25Index, vector: VectorIndex | KnowledgeIndex, embedder: Embedder):
         self.bm25 = bm25
         self.vector = vector
         self.embedder = embedder

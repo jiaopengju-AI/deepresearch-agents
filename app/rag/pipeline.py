@@ -13,6 +13,10 @@ RAG 管线：检索 -> 融合 -> 重排 -> 组装上下文。
 from __future__ import annotations
 
 import json
+import logging
+
+from app.retrieval.rerank import rerank as rank_pairs
+from app.retrieval.service import identity, local_encoder
 from dataclasses import replace
 from functools import lru_cache
 from pathlib import Path
@@ -55,14 +59,16 @@ class RagPipeline:
             elif embedder_name == "zhipu":
                 embedder = get_embedder("zhipu")
             elif embedder_name in {"local_bge", "local"}:
-                from app.rag.embedders.local_bge import LocalBGEEmbedder
-
-                embedder = LocalBGEEmbedder(
-                    settings.local_embedding_dir,
-                    dim=int(self.index.meta.get("dim") or 512),
-                )
+                try:
+                    embedder = local_encoder(settings.local_embedding_dir)
+                except Exception:
+                    logging.getLogger(__name__).warning("Local encoder unavailable, using BM25", exc_info=True)
             else:
                 embedder = get_embedder("auto")
+        expected = self.index.meta.get("encoder_id")
+        if embedder and expected and identity(embedder) != expected:
+            logging.getLogger(__name__).warning("Encoder mismatch; rebuild required. Using BM25.")
+            embedder = None
         self.embedder = embedder
         self.reranker = HeuristicReranker()
         self.rewriter = MultiQueryRewriter() if version == "v3" else None
@@ -103,7 +109,7 @@ class RagPipeline:
         top_k = top_k or settings.rag_top_k
         candidate_k = candidate_k or settings.rag_candidate_k
 
-        if self.version == "v1":
+        if self.version == "v1" or self.embedder is None:
             raw = self.index.bm25.search(query, top_k=top_k)
             hits = [
                 RetrievalHit(chunk=chunk, score=score, retriever="bm25")
@@ -154,14 +160,16 @@ class RagPipeline:
                     weights=[2.0] + [1.0] * (len(queries) - 1),
                 )
 
-            if self.rerank_enabled:
+            if self.rerank_enabled and settings.cross_encoder_dir:
+                hits = rank_pairs(query, hits, lambda hit: hit.chunk.text)
+            elif self.rerank_enabled:
                 hits = self.reranker.rerank(query, hits, top_k=max(top_k, candidate_k))
             hits = self._expand_parent(hits)
             if settings.rag_enable_llm_rerank:
                 from app.rag.rerankers.llm import LLMReranker
 
                 hits = LLMReranker().rerank(query, hits, top_k=max(top_k, candidate_k))
-            if self.version == "v3" and self.rerank_enabled:
+            if self.version == "v3" and self.rerank_enabled and not settings.cross_encoder_dir:
                 # parent 文本比 child 长，重新用词面覆盖度排一次，
                 # 避免“child 命中但 parent 与问题无关”的噪声排到前面。
                 hits = self.reranker.rerank(query, hits, top_k=max(top_k, candidate_k))
