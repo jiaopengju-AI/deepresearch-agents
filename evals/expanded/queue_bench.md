@@ -1,4 +1,4 @@
-# DeepSearch 单机突发请求与故障回归
+# DeepResearch 单机突发请求与故障回归
 
 2026-12-13，基线 e9f8875，压测脚本 7861af3。Windows、Python 3.12.7、Redis 8.12.2 单实例、redis-py 6.4.0。
 

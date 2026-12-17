@@ -1,4 +1,4 @@
-"""Run selected DeepSearch scenarios against a configured chat model."""
+"""Run selected DeepResearch scenarios against a configured chat model."""
 
 import argparse
 import json

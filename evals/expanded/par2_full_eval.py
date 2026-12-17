@@ -1,4 +1,4 @@
-"""Evaluate the same PAR²-RAG ablations on both DeepSearch corpora."""
+"""Evaluate the same PAR²-RAG ablations on both DeepResearch corpora."""
 
 import argparse
 import json

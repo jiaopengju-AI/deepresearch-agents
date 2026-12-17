@@ -142,7 +142,7 @@ export default function App() {
     <div className="chat-app-shell min-h-dvh">
       <aside className="chat-sidebar" aria-label="会话信息">
         <div className="sidebar-brand">
-          <span className="panel-kicker">DEEPSEARCH</span>
+          <span className="panel-kicker">DEEPRESEARCH</span>
           <h1>深度研搜</h1>
           <p>对话式多智能体研究台</p>
         </div>

@@ -1,5 +1,5 @@
 [project]
-name = "deepsearch-agents"
+name = "deepresearch-agents"
 version = "0.1.0"
 description = "Deep research multi-agent system with LangGraph, local RAG and evaluation."
 requires-python = ">=3.12,<3.13"

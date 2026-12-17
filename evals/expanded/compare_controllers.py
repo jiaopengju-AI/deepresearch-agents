@@ -1,4 +1,4 @@
-"""Side-by-side controller check and native DeepSearch retrieval baselines."""
+"""Side-by-side controller check and native DeepResearch retrieval baselines."""
 
 import argparse
 import json

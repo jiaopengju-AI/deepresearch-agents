@@ -1,13 +1,13 @@
-# DeepSearch 上下文续跑评测
+# DeepResearch 上下文续跑评测
 
 ## 论文与方法
 
-| 论文与发表状态 | 方法 | DeepSearch 中的对应实验 |
+| 论文与发表状态 | 方法 | DeepResearch 中的对应实验 |
 | --- | --- | --- |
 | Kang 等，**ACON，ICML 2026**。[PMLR 正式论文](https://proceedings.mlr.press/v306/kang26b.html) | 对照完整轨迹和压缩轨迹的失败，反馈给压缩规则。论文还训练了小型压缩器。 | 本报告按同一题追踪原文存在、v3 丢失、v4 恢复的过程。这个项目使用配对诊断，压缩规则由工程实现维护。 |
 | Zheng 等，**Semantic Context Handoff（SCH），2026 年 11 月预印本**。[arXiv](https://arxiv.org/abs/2611.24357) | 将可变任务状态与可回读原始观察分离。 | v4 从 LangGraph 状态和子 Agent 回传中取原文，以任务关键词和业务编号回读。消融固定预算，开关回读。 |
 | Lindenbauer 等，**Observation Masking，NeurIPS 2025 DL4C 工作坊**。[作者研究页](https://kairos.jetbrains.com/research/articles/the-complexity-trap) | 遮蔽较早的工具观察，保留交互结构，作为低成本上下文对照。 | 同一批轨迹上增加仅遮蔽组，检验目标场景是否确实依赖旧证据。 |
-| Chen 等，**CompAct-Bench，2026 年 11 月预印本**。[arXiv](https://arxiv.org/abs/2611.25673) | 从同一轨迹前缀设置压缩点，再测续跑结果。 | 固定 DeepSearch 工具观察并在最后一次追问前设置边界。先测必需证据是否可见，真实模型续跑另计答案与引用。 |
+| Chen 等，**CompAct-Bench，2026 年 11 月预印本**。[arXiv](https://arxiv.org/abs/2611.25673) | 从同一轨迹前缀设置压缩点，再测续跑结果。 | 固定 DeepResearch 工具观察并在最后一次追问前设置边界。先测必需证据是否可见，真实模型续跑另计答案与引用。 |
 | Kim 等，**Context Bookmarking，2026 年 12 月预印本**。作者注明已获 AAAI 2027 接收。[arXiv](https://arxiv.org/abs/2612.12493) | 渐进移出观察，并用确定性引用恢复原文。 | 补充相关工作。已有 v4 采用根据问题选择原句的方式，论文的分级压缩和模型主动加载可作为后续对照。 |
 
 ## 数据与判分

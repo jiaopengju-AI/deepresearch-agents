@@ -159,7 +159,7 @@ def build_agent(
     backend = (backend or settings.agent_backend).lower()
 
     prompt_set = get_prompt_set(prompt_version)
-    name = f"deepsearch-{agent_version}-{prompt_set.version}-ctx{context_strategy}-{backend}"
+    name = f"deepresearch-{agent_version}-{prompt_set.version}-ctx{context_strategy}-{backend}"
     checkpointer = checkpointer or InMemorySaver()
 
     if backend == "deepagents":

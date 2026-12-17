@@ -115,7 +115,7 @@ def build_supervisor_graph(
     tools: list[Any],
     model: Any,
     checkpointer: Any | None = None,
-    name: str = "deepsearch-supervisor",
+    name: str = "deepresearch-supervisor",
     context_version: str | None = None,
 ) -> Any:
     """编译主图。

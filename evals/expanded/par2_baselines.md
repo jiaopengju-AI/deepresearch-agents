@@ -1,4 +1,4 @@
-# DeepSearch 基础版本与控制器复核
+# DeepResearch 基础版本与控制器复核
 
 ## 真实报告基础版本
 

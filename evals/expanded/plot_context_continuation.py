@@ -30,7 +30,7 @@ def draw(rows, output):
     font = FontProperties(family="DejaVu Sans")
     fig, axes = plt.subplots(1, 2, figsize=(11, 4.35), layout="constrained")
     fig.suptitle(
-        "DeepSearch context replay  |  450-token budget", fontsize=17, fontweight="bold"
+        "DeepResearch context replay  |  450-token budget", fontsize=17, fontweight="bold"
     )
     for ax, values, title, upper, labels in (
         (

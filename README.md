@@ -1,4 +1,4 @@
-# DeepSearch · 多智能体研究助手
+# DeepResearch · 多智能体研究助手
 
 从一个研究问题出发，查阅行业报告、网络资料和业务数据，生成带来源的研究报告。支持长任务续跑、跨会话记忆和报告导出审批。
 
@@ -10,7 +10,7 @@
 
 > **项目亮点**　120 道报告检索题中，前五条结果找齐全部证据的题目增加了 **10 道**。在 120 道跨任务记忆确认题中，通过数从 **101 道提升到 116 道**。
 
-![DeepSearch 业务数据分析与报告](docs/images/deepsearch-database-report-result.jpg)
+![DeepResearch 业务数据分析与报告](docs/images/deepresearch-database-report-result.jpg)
 
 ## 应用场景
 
@@ -92,8 +92,8 @@ uv run python -m evals.live
 
 ## 更多界面
 
-![研究任务首页](docs/images/deepsearch-agent-home.jpg)
-![网络资料研究结果](docs/images/deepsearch-network-search-result.jpg)
+![研究任务首页](docs/images/deepresearch-agent-home.jpg)
+![网络资料研究结果](docs/images/deepresearch-network-search-result.jpg)
 
 ## 来源与许可
 

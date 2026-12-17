@@ -322,7 +322,7 @@ function AssistantMessage({
       <div className="message-avatar">AI</div>
       <div className="message-bubble">
         <div className="message-meta">
-          <span>DeepSearch Agents</span>
+          <span>DeepResearch Agents</span>
           <time>{syncLabel}</time>
         </div>
 

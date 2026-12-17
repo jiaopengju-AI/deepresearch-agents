@@ -303,7 +303,7 @@ wheels = [
 ]
 
 [[package]]
-name = "deepsearch-agents"
+name = "deepresearch-agents"
 version = "0.1.0"
 source = { virtual = "." }
 dependencies = [
