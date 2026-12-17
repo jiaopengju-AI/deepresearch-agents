@@ -95,3 +95,26 @@ def test_memory_outbox_isolation_and_retry(vectors, tmp_path, monkeypatch):
         "alice", vectors, "history", 5
     )
     store.close()
+
+
+def test_evidence_lookup_and_expiry(vectors, monkeypatch):
+    from app.retrieval import evidence
+
+    monkeypatch.setattr(evidence, "local_encoder", lambda _: vectors)
+    work = {
+        "owner": "alice",
+        "request_id": "task1",
+        "evidence": {"E001": {"digest": "d1"}},
+    }
+    docs = {"E001": "unrelated " * 70 + "refunds"}
+    assert evidence.search(work, docs, "refunds")[0]["id"] == "E001"
+    store = evidence.collection(vectors)
+    assert not store.search("task1", vectors, "refunds", 3, user_id="bob")
+    assert not store.search("task2", vectors, "refunds", 3, user_id="alice")
+    assert store.search("task1", vectors, "refunds", 3, user_id="alice")
+    with monkeypatch.context() as patch:
+        patch.setattr(
+            evidence.time, "time", lambda: work["evidence"]["E001"]["until"] + 1
+        )
+        evidence.expire(vectors)
+    assert not store.search("task1", vectors, "refunds", 3, user_id="alice")

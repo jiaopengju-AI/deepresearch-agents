@@ -181,7 +181,7 @@ async def run_deep_agent(
             user_content = f"{memory_context}\n\n[当前任务]\n{user_content}"
         graph_input = {"messages": [HumanMessage(content=user_content)]}
         if separate_memory:
-            graph_input["task_memory"] = memory_context
+            graph_input.update(owner=user_id, task_memory=memory_context)
     else:
         # 从挂起点恢复：输入是一个 Command，而不是新消息
         graph_input = Command(resume=resume)

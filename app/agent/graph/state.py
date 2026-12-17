@@ -21,6 +21,7 @@ class AgentState(TypedDict, total=False):
     避免状态在 checkpoint 里膨胀，也避免多会话串台。
     """
 
+    owner: str
     task_memory: str
     research: ResearchState
     messages: Annotated[list[AnyMessage], add_messages]

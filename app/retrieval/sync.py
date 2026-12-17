@@ -67,6 +67,9 @@ def drain(rebuild=False):
             count = sync_once(store, encoder)
     finally:
         store.close()
+    from app.retrieval.evidence import expire
+
+    expire(encoder)
 
 
 async def publish_loop():

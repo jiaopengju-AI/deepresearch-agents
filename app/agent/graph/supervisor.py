@@ -128,7 +128,7 @@ def build_supervisor_graph(
     v5 = (context_version or settings.context_strategy) == "v5"
     if v5:
         task_tool.args_schema = research.Assignment
-        model_tools.append(research.read_evidence)
+        model_tools.extend([research.read_evidence,research.search_evidence])
     llm = bind_tools(model, model_tools)
     tools_by_name = {getattr(t, "name", ""): t for t in tools}
 
@@ -231,7 +231,9 @@ def build_supervisor_graph(
             return {"messages": []}
 
         if v5:
-            work = state["research"]
+            from copy import deepcopy
+            work = deepcopy(state["research"])
+            evidence_lock = asyncio.Lock()
             seen = set()
             seen_ids = set(work["tasks"])
             blocked = {}
@@ -276,6 +278,20 @@ def build_supervisor_graph(
                 return blocked[i]
             if _needs_approval(call["name"]) and not decisions.get(call["id"], {}).get("approved"):
                 return _error_message(call, "APPROVAL_REJECTED", "该操作未获批准")
+            if call["name"] == "search_evidence":
+                from app.retrieval.evidence import search
+
+                query = str(call["args"].get("query", ""))
+                async with evidence_lock:
+                    documents = {
+                        ref: text for ref in work["evidence"]
+                        if (text := research.lookup(state["messages"], work, ref))
+                    }
+                    matches = await asyncio.to_thread(search, work, documents, query)
+                if not matches:
+                    return _error_message(call, "NO_MATCH", "任务内没有匹配资料")
+                return ToolMessage(content=json.dumps(matches,ensure_ascii=False),
+                                   tool_call_id=call["id"],name=call["name"])
             if call["name"] == "read_evidence":
                 ref = str(call["args"].get("evidence_id", ""))
                 text = research.lookup(state["messages"], work, ref)
