@@ -7,7 +7,12 @@ import re
 from hashlib import sha256
 
 from app.agent.memory.manager import redact_pii, task_supports_long_term_preference
-from app.agent.memory.multi_view import MultiViewMemoryRetriever
+from app.agent.memory.multi_view import MultiViewMemoryRetriever, _REFERENCE_ID
+from app.agent.memory.store import SQLiteMemoryStore
+from app.config import get_settings
+from app.retrieval.rerank import rerank
+from app.retrieval.service import Collection, identity
+from app.retrieval.sync import digest
 from app.agent.memory.retriever import MemoryRetriever
 from app.agent.memory.schemas import MemoryItem, MemoryQuery, MemoryType
 from app.agent.memory.scope import is_temporary_instruction, requests_history
@@ -27,7 +32,9 @@ def dimensions(text):
 
 class ScopedRetriever(MultiViewMemoryRetriever):
     def eligible_items(self, query):
-        items = super().eligible_items(query)
+        return self.filter_scope(super().eligible_items(query),query)
+
+    def filter_scope(self, items, query):
         overrides = dimensions(query.query)
         active_keys = {
             item.metadata.get("key")
@@ -49,6 +56,40 @@ class ScopedRetriever(MultiViewMemoryRetriever):
                 and overrides.intersection(dimensions(item.content))
             )
         ]
+
+    def defaults(self, request):
+        if isinstance(self.store, SQLiteMemoryStore):
+            items = self.store.preferences(request.user_id)
+            return self.filter_scope([i for i in items if not i.is_expired() and i.confidence >= request.min_confidence],request)
+        return [i for i in self.eligible_items(request) if i.metadata.get("scope")=="preference"]
+
+    def retrieve(self, query):
+        if get_settings().vector_backend != "qdrant" or _REFERENCE_ID.search(query.query.lower()):
+            return super().retrieve(query)
+        if self.embedder is not None:
+            try:
+                collection=Collection("user_memories",identity(self.embedder),self.embedder.dim)
+                filters={} if requests_history(query.query) else {"history":False}
+                hits=collection.search(query.user_id,self.embedder,query.query,max(20,query.top_k),**filters)
+                candidates=[]
+                for payload,score in hits:
+                    if score < self.min_cosine:
+                        continue
+                    item=self.store.get(payload["key"])
+                    if (item and item.user_id==query.user_id and not item.superseded_by
+                        and not item.is_expired() and digest(item)==payload["digest"]
+                        and item.confidence>=query.min_confidence and (not query.types or item.type in query.types)):
+                        candidates.append((item,score))
+                eligible=self.filter_scope([i for i,_ in candidates]+self.defaults(query),query)
+                valid={i.id for i in eligible}
+                selected=[hit for hit in candidates if hit[0].id in valid]
+                if selected:
+                    return rerank(query.query,selected,lambda hit:hit[0].content)[:query.top_k]
+                if hits:
+                    return []
+            except Exception:
+                logger.warning("Memory index unavailable, using scoped lexical search",exc_info=True)
+        return MemoryRetriever.retrieve(self,query)
 
     def _dense_scores(self, items, query):
         if self.embedder is not None:
@@ -72,8 +113,7 @@ class ScopedMemoryStrategy(LongTermMemoryStrategy):
         # Stable defaults do not require a semantic match with the business topic.
         defaults = [
             (item, 1.0)
-            for item in retriever.eligible_items(request)
-            if item.metadata.get("scope") == "preference"
+            for item in retriever.defaults(request)
         ]
         hits = {
             item.id: (item, score)

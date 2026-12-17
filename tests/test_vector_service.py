@@ -52,3 +52,46 @@ def test_knowledge_generation_is_atomic(vectors, tmp_path, monkeypatch):
     assert pipeline.search("research")[0].chunk.text == "research"
     monkeypatch.setattr(Collection, "search", broken)
     assert pipeline.index.vector.search("research", vectors) == []
+
+
+def test_memory_outbox_isolation_and_retry(vectors, tmp_path, monkeypatch):
+    from app.agent.memory.store import SQLiteMemoryStore
+    from app.agent.memory.schemas import MemoryItem, MemoryType, MemoryQuery
+    from app.agent.memory.strategies.v5_scoped import ScopedRetriever
+    from app.retrieval.sync import sync_once
+
+    store = SQLiteMemoryStore(tmp_path / "m.db")
+    record = MemoryItem(
+        id="first",
+        user_id="alice",
+        type=MemoryType.SEMANTIC,
+        content="history",
+        normalized="history",
+    )
+    store.add(record)
+    retriever = ScopedRetriever(store, vectors, view="routed")
+    query = MemoryQuery(user_id="alice", query="history")
+    with monkeypatch.context() as patch:
+
+        def offline(*args):
+            raise RuntimeError("unavailable")
+
+        patch.setattr(Collection, "upsert", offline)
+        with pytest.raises(RuntimeError):
+            sync_once(store, vectors)
+    assert sync_once(store, vectors) == 1
+    assert retriever.retrieve(query)[0][0].id == "first"
+    assert not retriever.retrieve(MemoryQuery(user_id="bob", query="history"))
+    store.mark_used(["first"])
+    assert sync_once(store, vectors) == 0
+    record.content = "replacement"
+    store.update(record)
+    assert not retriever.retrieve(query)
+    assert sync_once(store, vectors) == 1
+    store.delete("first")
+    assert not retriever.retrieve(query)
+    assert sync_once(store, vectors) == 1
+    assert not Collection("user_memories", identity(vectors), 64).search(
+        "alice", vectors, "history", 5
+    )
+    store.close()

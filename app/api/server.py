@@ -52,11 +52,18 @@ async def lifespan(_app: FastAPI):
     settings = get_settings()
     queue = TaskQueue(settings) if settings.task_backend == "redis" else None
     _app.state.queue = queue
+    publisher = None
+    if settings.vector_backend == "qdrant":
+        from app.retrieval.sync import publish_loop
+        publisher = asyncio.create_task(publish_loop())
     try:
         if queue:
             await queue.setup()
         yield
     finally:
+        if publisher:
+            publisher.cancel()
+            await asyncio.gather(publisher, return_exceptions=True)
         if queue:
             await queue.client.aclose()
         _app.state.queue = None

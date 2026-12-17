@@ -25,10 +25,10 @@ def get_memory_strategy(version: str | None = None):
 
         from app.agent.memory.manager import MemoryManager
         from app.agent.memory.strategies.v5_scoped import ScopedMemoryStrategy
-        from app.rag.embedders.local_bge import LocalBGEEmbedder
+        from app.retrieval.service import local_encoder
 
         try:
-            embedder = LocalBGEEmbedder(settings.local_embedding_dir)
+            embedder = local_encoder(settings.local_embedding_dir)
         except (ImportError, OSError, RuntimeError, ValueError):
             logging.getLogger(__name__).warning("本地向量模型不可用，使用词面记忆检索")
             embedder = None

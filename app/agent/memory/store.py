@@ -55,6 +55,53 @@ class SQLiteMemoryStore:
         )
         self._conn.row_factory = sqlite3.Row
         self._setup()
+        if settings.vector_backend == "qdrant":
+            self._enable_outbox()
+
+    def _enable_outbox(self):
+        # Triggers participate in the source transaction, including deletes
+        # performed by an older worker. Usage counters never cause re-encoding.
+        self._conn.executescript("""
+            CREATE TABLE IF NOT EXISTS vector_outbox (
+                seq INTEGER PRIMARY KEY AUTOINCREMENT, user_id TEXT NOT NULL,
+                memory_id TEXT NOT NULL, UNIQUE(user_id,memory_id)
+            );
+            CREATE TABLE IF NOT EXISTS vector_state (key TEXT PRIMARY KEY,value TEXT);
+            CREATE TRIGGER IF NOT EXISTS mem_vector_insert AFTER INSERT ON memories
+            BEGIN
+                INSERT OR REPLACE INTO vector_outbox(user_id,memory_id) VALUES(NEW.user_id,NEW.id);
+            END;
+            CREATE TRIGGER IF NOT EXISTS mem_vector_change
+            AFTER UPDATE OF content,superseded_by,ttl_days,type ON memories
+            BEGIN
+                INSERT OR REPLACE INTO vector_outbox(user_id,memory_id) VALUES(NEW.user_id,NEW.id);
+            END;
+            CREATE TRIGGER IF NOT EXISTS mem_vector_delete AFTER DELETE ON memories
+            BEGIN
+                INSERT OR REPLACE INTO vector_outbox(user_id,memory_id) VALUES(OLD.user_id,OLD.id);
+            END;
+        """)
+
+    def pending_vectors(self, revision, limit, rebuild=False):
+        with self._conn:
+            self._conn.execute("BEGIN IMMEDIATE")
+            active = self._conn.execute("SELECT value FROM vector_state WHERE key='model'").fetchone()
+            if rebuild or not active or active[0] != revision:
+                self._conn.execute("INSERT OR REPLACE INTO vector_outbox(user_id,memory_id) SELECT user_id,id FROM memories")
+                self._conn.execute("INSERT OR REPLACE INTO vector_state VALUES('model',?)", (revision,))
+            return self._conn.execute("SELECT * FROM vector_outbox ORDER BY seq LIMIT ?",(limit,)).fetchall()
+
+    def acknowledge_vectors(self, rows):
+        # A concurrent edit has a fresh sequence number and remains pending.
+        with self._conn:
+            self._conn.executemany("DELETE FROM vector_outbox WHERE seq=?", [(r["seq"],) for r in rows])
+
+    def preferences(self, user_id):
+        rows = self._conn.execute(
+            "SELECT * FROM memories WHERE user_id=? AND type='profile' AND superseded_by IS NULL "
+            "AND normalized LIKE 'preference:%'",(user_id,))
+        return [_row_to_item(row) for row in rows]
+
 
     def _setup(self) -> None:
         self._conn.executescript(
