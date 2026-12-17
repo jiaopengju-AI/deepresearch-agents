@@ -89,6 +89,15 @@ class Settings(BaseSettings):
     local_embedding_dir: Path = PROJECT_ROOT / "data" / "models" / "bge-small-zh-v1.5"
     embedding_model: str = "embedding-3"
     embedding_dim: int = 512
+    vector_backend: Literal["numpy", "qdrant"] = "numpy"
+    qdrant_url: str = "http://127.0.0.1:6333"
+    qdrant_api_key: str | None = None
+    qdrant_prefix: str = Field(default="deepsearch", pattern=r"^[a-zA-Z0-9_-]+$")
+    qdrant_timeout: int = Field(default=4, ge=1)
+    qdrant_exact: bool = True
+    cross_encoder_dir: Path | None = None
+    rerank_timeout_seconds: float = Field(default=3, gt=0)
+    evidence_ttl_seconds: int = Field(default=86400, ge=60)
     rag_top_k: int = 5
     rag_candidate_k: int = 20
     # 混合检索两路权重：BM25 抓精确词面，dense 抓语义，权重可调用于消融

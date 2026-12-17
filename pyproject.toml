@@ -44,6 +44,9 @@ dependencies = [
     "pytest-asyncio==1.4.1",
 ]
 
+[project.optional-dependencies]
+retrieval = ["qdrant-client==1.17.1", "onnxruntime==1.31.1", "tokenizers==0.23.3"]
+
 [tool.uv]
 package = false
 

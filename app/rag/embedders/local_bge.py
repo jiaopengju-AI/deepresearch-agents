@@ -54,6 +54,13 @@ class LocalBGEEmbedder:
         if not tokenizer_path.exists():
             raise FileNotFoundError(f"tokenizer.json 不存在：{tokenizer_path}")
 
+        from hashlib import file_digest
+
+        with onnx_path.open("rb") as stream:
+            digest = file_digest(stream, "sha256")
+        digest.update(tokenizer_path.read_bytes())
+        digest.update(f"{max_length}:{query_instruction}".encode())
+        self.revision = digest.hexdigest()
         self.dim = dim
         self.max_length = max_length
         self.batch_size = batch_size
@@ -71,6 +78,9 @@ class LocalBGEEmbedder:
             sess_options=options,
             providers=["CPUExecutionProvider"],
         )
+        output_dim = self.session.get_outputs()[0].shape[-1]
+        if isinstance(output_dim, int):
+            self.dim = output_dim
         self._input_names = {i.name for i in self.session.get_inputs()}
 
     # ------------------------------------------------------------------

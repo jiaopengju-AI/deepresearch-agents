@@ -33,6 +33,7 @@ class AutoEmbedder:
             fn = getattr(self.primary, "embed_query", None)
             if callable(fn):
                 return fn(text)
+            return self.primary.embed([text])[0]
         fn = getattr(self.fallback, "embed_query", None)
         if callable(fn):
             return fn(text)
@@ -63,9 +64,9 @@ def get_embedder(backend: str | None = None, dim: int | None = None) -> Embedder
         model_dir = settings.local_embedding_dir
         if (model_dir / "model.onnx").exists():
             try:
-                from app.rag.embedders.local_bge import LocalBGEEmbedder
+                from app.retrieval.service import local_encoder
 
-                primary = LocalBGEEmbedder(model_dir, dim=dim)
+                primary = local_encoder(model_dir)
                 if backend == "local":
                     return primary
                 return AutoEmbedder(primary=primary, fallback=HashEmbedder(dim=dim))

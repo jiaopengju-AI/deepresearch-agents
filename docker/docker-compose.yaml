@@ -7,6 +7,13 @@
 name: deepsearch-agents
 
 services:
+  qdrant:
+    image: qdrant/qdrant:v1.17.1
+    profiles: ["retrieval"]
+    ports:
+      - "127.0.0.1:6333:6333"
+    volumes:
+      - deepsearch_vectors:/qdrant/storage
   mysql:
     image: mysql:8.4
     container_name: deepsearch-mysql
@@ -41,4 +48,5 @@ services:
       start_period: 30s
 
 volumes:
+  deepsearch_vectors:
   deepsearch_mysql_data:
