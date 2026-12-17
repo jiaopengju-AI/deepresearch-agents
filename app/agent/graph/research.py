@@ -133,6 +133,16 @@ def lookup(messages, work, ref):
     return None
 
 
+def search_material(messages, work, query):
+    from app.retrieval.evidence import search
+
+    documents = {
+        ref: text for ref in work["evidence"]
+        if (text := lookup(messages, work, ref))
+    }
+    return search(work, documents, query)
+
+
 def signature(call):
     return json.dumps([call["name"], call["args"]], sort_keys=True, ensure_ascii=False)
 
@@ -198,7 +208,7 @@ def repeated(work, call):
     )
 
 
-def model_view(messages, work, limit, soft_tokens):
+def model_view(messages, work, limit, soft_tokens, *, semantic=False):
     # Only enrich the invocation, never append generated context to the checkpoint.
     turn = current_request(messages)
     user = turn[0]
@@ -224,6 +234,13 @@ def model_view(messages, work, limit, soft_tokens):
     # Shrink previews before sacrificing original user constraints or tool pairs.
     if count_text_tokens(json.dumps(view, ensure_ascii=False)) > soft_tokens // 3:
         view["sources"] = list(index)
+        if semantic and index:
+            focus = "\n".join([work["goal"], *gaps[-2:]])
+            matches = search_material(messages, work, focus)
+            view["relevant_passages"] = [
+                {"id": match["id"], "excerpt": match["excerpt"][:min(300, soft_tokens // 8)]}
+                for match in matches
+            ]
         view["tasks"] = [
             {"target": t["target"], "status": t["status"], "refs": t["refs"]}
             for t in tasks

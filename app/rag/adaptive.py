@@ -65,8 +65,9 @@ def search_with_evidence_check(
     top_k: int = 5,
     coverage_threshold: float = 0.5,
     preserve_coverage: bool = False,
+    max_followups: int = 1,
 ) -> SearchTrace:
-    """Retrieve once, then optionally use one slot for a better-covered missing aspect."""
+    """Retrieve once, then fill uncovered aspects within a fixed query budget."""
     first = _unique_pages(retrieve(query))[:top_k]
     requirements = _requirements(query)
     terms = [_terms(requirement) for requirement in requirements]
@@ -77,35 +78,47 @@ def search_with_evidence_check(
     if mode == "single" or len(requirements) < 2 or top_k < 2:
         return trace
 
-    target = len(requirements) - 1
-    if mode == "adaptive":
-        target = min(range(len(coverage)), key=coverage.__getitem__)
-        if coverage[target] >= coverage_threshold:
-            return trace
-
-    followup = requirements[target]
-    trace.queries.append(followup)
-    existing = {_page_key(hit) for hit in first}
-    for hit in retrieve(followup):
-        if _page_key(hit) in existing:
-            continue
-        new_coverage = _coverage(terms[target], hit)
-        if new_coverage > coverage[target] and new_coverage >= coverage_threshold:
-            if preserve_coverage and len(first) == top_k:
-                # Replace the lowest ranked page that is redundant for every
-                # requirement. A hit can be indispensable even in last place.
-                for index in reversed(range(len(first))):
-                    candidate = [*first[:index], *first[index + 1:], hit]
-                    if all(
-                        max(_coverage(words, page) for page in candidate) >= previous
-                        for words, previous in zip(terms, coverage, strict=True)
-                    ):
-                        trace.hits = candidate
-                        break
-                else:
-                    continue
-            else:
-                trace.hits = [*first[: top_k - 1], hit]
-            trace.promoted = True
+    # Each missing aspect can trigger at most one follow-up. Recompute
+    # coverage after each promotion so a new page cannot displace an earlier win.
+    remaining = list(range(len(requirements)))
+    for _ in range(min(max_followups, len(remaining))):
+        best = [
+            max((_coverage(words, hit) for hit in trace.hits), default=0.0)
+            for words in terms
+        ]
+        target = (
+            min(remaining, key=best.__getitem__)
+            if mode == "adaptive"
+            else remaining[-1]
+        )
+        if mode == "adaptive" and best[target] >= coverage_threshold:
             break
+        remaining.remove(target)
+        followup = requirements[target]
+        trace.queries.append(followup)
+        existing = {_page_key(hit) for hit in trace.hits}
+        for hit in retrieve(followup):
+            if _page_key(hit) in existing:
+                continue
+            improved = _coverage(terms[target], hit)
+            if improved <= best[target] or improved < coverage_threshold:
+                continue
+            candidate = _insert(trace.hits, hit, terms, best, top_k, preserve_coverage)
+            if candidate is not None:
+                trace.hits = candidate
+                trace.promoted = True
+                break
     return trace
+
+
+def _insert(hits, hit, terms, best, top_k, preserve):
+    if len(hits) < top_k or not preserve:
+        return [*hits[: top_k - 1], hit]
+    for index in reversed(range(len(hits))):
+        candidate = [*hits[:index], *hits[index + 1 :], hit]
+        if all(
+            max(_coverage(words, page) for page in candidate) >= previous
+            for words, previous in zip(terms, best, strict=True)
+        ):
+            return candidate
+    return None

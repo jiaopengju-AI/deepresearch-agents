@@ -118,3 +118,51 @@ def test_evidence_lookup_and_expiry(vectors, monkeypatch):
         )
         evidence.expire(vectors)
     assert not store.search("task1", vectors, "refunds", 3, user_id="alice")
+
+
+def test_two_gap_budget_preserves_first_win(monkeypatch):
+    from app.rag import adaptive
+    from app.rag.types import Chunk, RetrievalHit
+
+    monkeypatch.setattr(adaptive, "_requirements", lambda _: ["a", "b", "c"])
+    monkeypatch.setattr(adaptive, "_terms", lambda t: {t})
+
+    def fetch(text):
+        return [RetrievalHit(Chunk(text, text, text, {}), 1, "test")]
+
+    result = adaptive.search_with_evidence_check(
+        "x", fetch, top_k=2, preserve_coverage=True, max_followups=2
+    )
+    assert result.queries == ["x", "a", "b"]
+    assert [hit.chunk.text for hit in result.hits] == ["a", "b"]
+
+
+def test_pair_rerank_and_fallback(monkeypatch, tmp_path):
+    from app.retrieval import rerank
+
+    monkeypatch.setattr(get_settings(), "cross_encoder_dir", tmp_path)
+    monkeypatch.setattr(rerank, "scores", lambda *_: [0.1, 0.9])
+    assert rerank.rerank("q", ["a", "b"], str) == ["b", "a"]
+
+    def fail(*args):
+        raise RuntimeError("offline")
+
+    monkeypatch.setattr(rerank, "scores", fail)
+    assert rerank.rerank("q", ["a", "b"], str) == ["a", "b"]
+
+
+def test_context_loads_target_passages_only_when_compacting(monkeypatch, vectors):
+    from langchain_core.messages import HumanMessage
+    from app.agent.graph import research
+
+    msgs = [HumanMessage(content="分析退款", id="request")]
+    work = research.workspace({"messages": msgs})
+    work["evidence"] = {"E001": {"source": "report", "preview": "摘要" * 100}}
+    monkeypatch.setattr(
+        research, "search_material", lambda *_: [{"id": "E001", "excerpt": "退款凭证"}]
+    )
+    assert "退款凭证" in research.model_view(msgs, work, 12, 120, semantic=True)[0].text
+    assert (
+        "退款凭证"
+        not in research.model_view(msgs, work, 12, 8000, semantic=True)[0].text
+    )

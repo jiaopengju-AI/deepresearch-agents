@@ -57,7 +57,7 @@ def connection():
 
 
 def point_id(scope, key):
-    return str(uuid5(NAMESPACE_URL, f"{scope}\\0{key}"))
+    return str(uuid5(NAMESPACE_URL, f"{len(scope)}:{scope}{key}"))
 
 
 class Collection:

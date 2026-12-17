@@ -106,6 +106,7 @@ class Settings(BaseSettings):
     rag_enable_query_rewrite: bool = False
     rag_enable_evidence_followup: bool = False
     rag_preserve_coverage: bool = False
+    rag_max_followups: int = Field(default=2, ge=0, le=2)
     rag_enable_llm_rerank: bool = False
 
     # ---- 搜索 ----

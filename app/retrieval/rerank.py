@@ -65,7 +65,8 @@ def rerank(query, items, text):
         future = _pool.submit(scores, directory, query, [text(item) for item in items])
     except Exception:
         _slot.release()
-        raise
+        logger.warning("Could not schedule reranking", exc_info=True)
+        return items
     future.add_done_callback(lambda _: _slot.release())
     try:
         values = future.result(timeout=settings.rerank_timeout_seconds)

@@ -232,6 +232,7 @@ class RagPipeline:
                 ),
                 top_k=limit,
                 preserve_coverage=settings.rag_preserve_coverage,
+                max_followups=settings.rag_max_followups if settings.rag_preserve_coverage else 1,
             )
             hits = trace.hits
             diagnostics["evidence_followup"] = {

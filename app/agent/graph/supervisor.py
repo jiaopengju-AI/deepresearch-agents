@@ -14,6 +14,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+from copy import deepcopy
 from typing import Any
 
 from langchain_core.messages import AIMessage, ToolMessage
@@ -137,12 +138,13 @@ def build_supervisor_graph(
         prompt = prompt_set.main_system_prompt
         finish = False
         if v5:
-            work = research.workspace(state)
+            work = deepcopy(research.workspace(state))
             finish = work["calls"] >= settings.research_max_calls or work["stalled"] >= 2
             if finish:
                 work = {**work, "phase": "partial"}
-            history = research.model_view(
-                history, work, settings.research_max_calls, settings.context_soft_tokens
+            history = await asyncio.to_thread(
+                research.model_view, history, work, settings.research_max_calls,
+                settings.context_soft_tokens, semantic=settings.vector_backend == "qdrant",
             )
             prompt += research.GUIDANCE
             if finish:
@@ -231,7 +233,6 @@ def build_supervisor_graph(
             return {"messages": []}
 
         if v5:
-            from copy import deepcopy
             work = deepcopy(state["research"])
             evidence_lock = asyncio.Lock()
             seen = set()
@@ -279,15 +280,11 @@ def build_supervisor_graph(
             if _needs_approval(call["name"]) and not decisions.get(call["id"], {}).get("approved"):
                 return _error_message(call, "APPROVAL_REJECTED", "该操作未获批准")
             if call["name"] == "search_evidence":
-                from app.retrieval.evidence import search
-
                 query = str(call["args"].get("query", ""))
                 async with evidence_lock:
-                    documents = {
-                        ref: text for ref in work["evidence"]
-                        if (text := research.lookup(state["messages"], work, ref))
-                    }
-                    matches = await asyncio.to_thread(search, work, documents, query)
+                    matches = await asyncio.to_thread(
+                        research.search_material, state["messages"], work, query
+                    )
                 if not matches:
                     return _error_message(call, "NO_MATCH", "任务内没有匹配资料")
                 return ToolMessage(content=json.dumps(matches,ensure_ascii=False),

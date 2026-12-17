@@ -140,7 +140,9 @@ async def run_deep_agent(
 
             memory_strategy = get_memory_strategy()
             if resume is None:
-                memory_context = memory_strategy.read_for_task(user_id, session_id, task_query)
+                memory_context = await asyncio.to_thread(
+                    memory_strategy.read_for_task, user_id, session_id, task_query
+                )
             if memory_context:
                 monitor._emit(
                     "memory_read",
