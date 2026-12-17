@@ -11,12 +11,16 @@ from typing import Annotated, TypedDict
 from langchain_core.messages import AnyMessage
 from langgraph.graph.message import add_messages
 
+from app.agent.graph.research import ResearchState
+
 
 class AgentState(TypedDict, total=False):
     """主图与子图共用的最小状态。
 
-    只放 `messages` 是有意的：工作目录、thread_id 这类运行时信息走 ContextVar，
+    v5 在主图额外保存任务进度和证据索引。工作目录、thread_id 这类运行时信息走 ContextVar，
     避免状态在 checkpoint 里膨胀，也避免多会话串台。
     """
 
+    task_memory: str
+    research: ResearchState
     messages: Annotated[list[AnyMessage], add_messages]

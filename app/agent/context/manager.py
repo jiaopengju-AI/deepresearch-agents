@@ -22,7 +22,7 @@ def get_context_strategy(version: str | None = None) -> ContextStrategy:
         return LLMSummarizeStrategy()
     if version == "v3":
         return HierarchicalStrategy()
-    if version == "v4":
+    if version in ("v4", "v5"):
         return EvidenceContextStrategy()
     raise ValueError(f"未知上下文策略：{version}")
 

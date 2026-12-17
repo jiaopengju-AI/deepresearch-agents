@@ -20,9 +20,11 @@ from langchain_core.messages import AIMessage, ToolMessage
 from langchain_core.tools import tool
 from langgraph.graph import END, START, StateGraph
 from langgraph.types import interrupt
+from pydantic import ValidationError
 
 from app.agent.context.hooks import compress_for_model
 from app.agent.context.strategies.v4_evidence import ARTIFACT_KEY
+from app.agent.graph import research
 from app.agent.graph.state import AgentState
 from app.agent.model_budget import invoke_model
 from app.agent.graph.subagents import bind_tools, run_subagent
@@ -122,18 +124,51 @@ def build_supervisor_graph(
     """
     task_tool = build_task_tool(list(subagents))
     model_tools = [*tools, task_tool]
+    settings = get_settings()
+    v5 = (context_version or settings.context_strategy) == "v5"
+    if v5:
+        task_tool.args_schema = research.Assignment
+        model_tools.append(research.read_evidence)
     llm = bind_tools(model, model_tools)
     tools_by_name = {getattr(t, "name", ""): t for t in tools}
 
     async def supervisor_node(state: AgentState):
+        history = state.get("messages", [])
+        prompt = prompt_set.main_system_prompt
+        finish = False
+        if v5:
+            work = research.workspace(state)
+            finish = work["calls"] >= settings.research_max_calls or work["stalled"] >= 2
+            if finish:
+                work = {**work, "phase": "partial"}
+            history = research.model_view(
+                history, work, settings.research_max_calls, settings.context_soft_tokens
+            )
+            prompt += research.GUIDANCE
+            if finish:
+                prompt += "当前已停止取证。只给出阶段性结论，逐项说明缺失依据。"
         messages, _ = await compress_for_model(
-            state.get("messages", []), system_prompt=prompt_set.main_system_prompt,
-            tools=model_tools, version=context_version,
+            history, system_prompt=prompt, tools=[] if finish else model_tools,
+            version=context_version,
         )
-        response = await invoke_model(llm, messages)
-        return {"messages": [response]}
+        response = await invoke_model(model if finish else llm, messages)
+        if not v5:
+            return {"messages": [response]}
+        if finish and response.tool_calls:
+            response = AIMessage(content="取证已停止，当前证据不足以完成研究。")
+        if not response.tool_calls and not finish:
+            unresolved = any(
+                item["status"] != "returned" and not any(
+                    other["status"] == "returned" and other["objective"] == item["objective"]
+                    and other["target"] == item["target"]
+                    for other in work["tasks"].values()
+                )
+                for item in work["tasks"].values()
+            )
+            work = {**work, "phase": "partial" if unresolved else "answered"}
+        return {"messages": [response], "research": work}
 
-    async def _run_call(call: dict, decisions: dict[str, dict]) -> ToolMessage:
+    async def _run_call(call: dict, decisions: dict[str, dict], request_id: str = "") -> ToolMessage:
         name = str(call.get("name", ""))
         args = call.get("args") or {}
         call_id = call.get("id", "")
@@ -158,9 +193,11 @@ def build_supervisor_graph(
             if not description:
                 return _error_message(call, "EMPTY_DESCRIPTION", "description 不能为空")
             parent = get_thread_context() or "default"
+            if request_id:
+                parent = f"{parent}:{request_id}"
             sub_thread = f"{parent}:sub:{call_id}"
-            version = context_version or get_settings().context_strategy
-            observations = {} if version == "v4" else None
+            version = context_version or settings.context_strategy
+            observations = {} if version in ("v4", "v5") else None
             try:
                 text = await run_subagent(
                     subagents[target], description, thread_id=sub_thread,
@@ -193,9 +230,26 @@ def build_supervisor_graph(
         if not calls:
             return {"messages": []}
 
+        if v5:
+            work = state["research"]
+            seen = set()
+            seen_ids = set(work["tasks"])
+            blocked = {}
+            for i, call in enumerate(calls):
+                signature = research.signature(call)
+                if work["calls"] + i >= settings.research_max_calls:
+                    blocked[i] = _error_message(call, "LIMIT", "调用预算耗尽")
+                elif call["id"] in seen_ids or signature in seen or research.repeated(work, call):
+                    blocked[i] = _error_message(call, "REPEATED", "已请求相同操作，请复用结果")
+                seen.add(signature)
+                seen_ids.add(call["id"])
+
         # 先集中审批，再统一执行：
         # interrupt() 会让整个节点从头重跑，所以"审批"必须发生在任何副作用之前。
-        pending = [c for c in calls if _needs_approval(str(c.get("name", "")))]
+        pending = [
+            c for i, c in enumerate(calls)
+            if (not v5 or i not in blocked) and _needs_approval(str(c.get("name", "")))
+        ]
         decisions: dict[str, dict] = {}
         if pending:
             payload = {
@@ -213,8 +267,49 @@ def build_supervisor_graph(
             }
             decisions = _parse_decisions(interrupt(payload), pending)
 
-        messages = await asyncio.gather(*(_run_call(c, decisions) for c in calls))
-        return {"messages": list(messages)}
+        if not v5:
+            messages = await asyncio.gather(*(_run_call(c, decisions) for c in calls))
+            return {"messages": list(messages)}
+
+        async def dispatch(i, call):
+            if i in blocked:
+                return blocked[i]
+            if _needs_approval(call["name"]) and not decisions.get(call["id"], {}).get("approved"):
+                return _error_message(call, "APPROVAL_REJECTED", "该操作未获批准")
+            if call["name"] == "read_evidence":
+                ref = str(call["args"].get("evidence_id", ""))
+                text = research.lookup(state["messages"], work, ref)
+                if text is None:
+                    return _error_message(call, "MISSING_EVIDENCE", "当前任务没有该证据")
+                return ToolMessage(content=text, tool_call_id=call["id"], name=call["name"])
+            if call["name"] == TASK_TOOL_NAME:
+                try:
+                    assignment = research.Assignment.model_validate(call["args"])
+                except ValidationError:
+                    return _error_message(call, "BAD_ASSIGNMENT", "检查专家、任务描述与证据列表")
+                missing = [ref for ref in assignment.depends_on if ref not in work["evidence"]]
+                if missing:
+                    return _error_message(call, "DEPENDENCY_MISSING", "请先获取证据：" + ", ".join(missing))
+                args = {**call["args"], "description": assignment.briefing(work["evidence"])}
+                call = {**call, "args": args}
+                try:
+                    return await asyncio.wait_for(
+                        _run_call(call, decisions, work["request_id"]), timeout=settings.research_timeout_seconds
+                    )
+                except TimeoutError:
+                    return _error_message(call, "TIMEOUT", "专家超时，请说明缺口或调整查询")
+            return await _run_call(call, decisions)
+
+        replies = await asyncio.gather(*(dispatch(i, c) for i, c in enumerate(calls)))
+        for reply in replies:
+            if reply.text.startswith("{"):
+                try:
+                    payload = json.loads(reply.text)
+                except ValueError:
+                    continue
+                if isinstance(payload, dict) and payload.get("ok") is False:
+                    reply.status = "error"
+        return {"messages": list(replies), "research": research.merge_results(work, calls, replies)}
 
     def route(state: AgentState) -> str:
         last = state["messages"][-1]

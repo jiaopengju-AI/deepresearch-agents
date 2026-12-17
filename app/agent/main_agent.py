@@ -48,6 +48,7 @@ from app.api.context import (
     set_thread_context,
 )
 from app.api.monitor import monitor
+from app.config import get_settings
 from app.observability.tracer import (
     JsonlTracer,
     reset_current_tracer,
@@ -175,9 +176,12 @@ async def run_deep_agent(
 
     if resume is None:
         user_content = task_query + path_instruction
-        if memory_context:
+        separate_memory = get_settings().context_strategy == "v5"
+        if memory_context and not separate_memory:
             user_content = f"{memory_context}\n\n[当前任务]\n{user_content}"
         graph_input = {"messages": [HumanMessage(content=user_content)]}
+        if separate_memory:
+            graph_input["task_memory"] = memory_context
     else:
         # 从挂起点恢复：输入是一个 Command，而不是新消息
         graph_input = Command(resume=resume)

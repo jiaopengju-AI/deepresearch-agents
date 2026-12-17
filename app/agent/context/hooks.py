@@ -38,12 +38,26 @@ async def compress_for_model(
     strategy = get_context_strategy(version)
     prefix = [SystemMessage(content=system_prompt)] if system_prompt is not None else []
     budget = settings.max_context_tokens
-    if version == "v4":
+    if version in ("v4", "v5"):
         budget -= settings.context_output_reserve_tokens
         if tools:
             budget -= count_tokens_approximately([], tools=tools)
         messages = [*prefix, *messages]
         prefix = []
+    if version == "v5":
+        # Soft limit triggers compaction. A large request or pending tool pair
+        # may require the full remaining input window.
+        soft_limit = min(settings.context_soft_tokens, budget)
+        if soft_limit < budget:
+            try:
+                result = await strategy.acompress(
+                    list(messages), max_tokens=soft_limit,
+                    max_tool_tokens=settings.max_tool_output_tokens,
+                    thread_id=thread_id or get_thread_context() or "default",
+                )
+                return result.messages, result
+            except ValueError:
+                pass
     result = await strategy.acompress(
         list(messages),
         max_tokens=budget,

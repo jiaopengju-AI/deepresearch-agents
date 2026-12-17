@@ -163,8 +163,8 @@ def build_agent(
     checkpointer = checkpointer or InMemorySaver()
 
     if backend == "deepagents":
-        if context_strategy == "v4":
-            raise ValueError("v4 上下文策略需要 LangGraph 后端")
+        if context_strategy in ("v4", "v5"):
+            raise ValueError("v4/v5 上下文策略需要 LangGraph 后端")
         agent = _build_deepagents_agent(
             prompt_set,
             context_strategy=context_strategy,

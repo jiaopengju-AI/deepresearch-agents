@@ -209,7 +209,7 @@ class RagPipeline:
     ) -> dict:
         settings = get_settings()
         diagnostics = {}
-        if settings.rag_enable_evidence_followup:
+        if settings.rag_enable_evidence_followup or settings.rag_preserve_coverage:
             from app.rag.adaptive import search_with_evidence_check
 
             limit = top_k or settings.rag_top_k
@@ -223,6 +223,7 @@ class RagPipeline:
                     doc_filter=doc_filter,
                 ),
                 top_k=limit,
+                preserve_coverage=settings.rag_preserve_coverage,
             )
             hits = trace.hits
             diagnostics["evidence_followup"] = {

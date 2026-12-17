@@ -64,6 +64,7 @@ def search_with_evidence_check(
     mode: Mode = "adaptive",
     top_k: int = 5,
     coverage_threshold: float = 0.5,
+    preserve_coverage: bool = False,
 ) -> SearchTrace:
     """Retrieve once, then optionally use one slot for a better-covered missing aspect."""
     first = _unique_pages(retrieve(query))[:top_k]
@@ -90,7 +91,21 @@ def search_with_evidence_check(
             continue
         new_coverage = _coverage(terms[target], hit)
         if new_coverage > coverage[target] and new_coverage >= coverage_threshold:
-            trace.hits = [*first[: top_k - 1], hit]
+            if preserve_coverage and len(first) == top_k:
+                # Replace the lowest ranked page that is redundant for every
+                # requirement. A hit can be indispensable even in last place.
+                for index in reversed(range(len(first))):
+                    candidate = [*first[:index], *first[index + 1:], hit]
+                    if all(
+                        max(_coverage(words, page) for page in candidate) >= previous
+                        for words, previous in zip(terms, coverage, strict=True)
+                    ):
+                        trace.hits = candidate
+                        break
+                else:
+                    continue
+            else:
+                trace.hits = [*first[: top_k - 1], hit]
             trace.promoted = True
             break
     return trace

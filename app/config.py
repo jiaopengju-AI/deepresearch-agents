@@ -96,6 +96,7 @@ class Settings(BaseSettings):
     rag_dense_weight: float = 1.0
     rag_enable_query_rewrite: bool = False
     rag_enable_evidence_followup: bool = False
+    rag_preserve_coverage: bool = False
     rag_enable_llm_rerank: bool = False
 
     # ---- 搜索 ----
@@ -106,12 +107,15 @@ class Settings(BaseSettings):
 
     # ---- Agent / 版本开关 ----
     agent_version: Literal["v1", "v2", "v3"] = "v2"
-    context_strategy: Literal["v1", "v2", "v3", "v4"] = "v2"
-    memory_strategy: Literal["v1", "v2", "v3", "v4"] = "v2"
+    context_strategy: Literal["v1", "v2", "v3", "v4", "v5"] = "v2"
+    memory_strategy: Literal["v1", "v2", "v3", "v4", "v5"] = "v2"
     prompt_version: Literal["v1", "v2", "v3"] = "v2"
 
     # ---- 上下文预算 ----
     max_tool_output_tokens: int = 1500
+    context_soft_tokens: int = Field(default=8000, ge=1)
+    research_max_calls: int = Field(default=12, ge=1)
+    research_timeout_seconds: float = Field(default=120, gt=0)
     max_context_tokens: int = 30000
     context_output_reserve_tokens: int = Field(default=2048, ge=0)
     max_agent_steps: int = 30
