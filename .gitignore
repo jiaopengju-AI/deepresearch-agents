@@ -68,6 +68,7 @@ Thumbs.db
 # ---- v2 本地运行产物（保留 data/fixtures 用于离线演示）----
 data/*.db
 data/*.db-*
+data/*.db.vectors.lock
 data/local.sqlite.sql
 data/index/
 data/index*/
