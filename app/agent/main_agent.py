@@ -62,6 +62,17 @@ from app.observability.tracer import (
 project_root_path = Path(__file__).parents[1].resolve()
 
 
+def _file_versions(folder):
+    versions = {}
+    for path in folder.iterdir():
+        try:
+            if path.is_file():
+                versions[path.name] = path.stat().st_mtime_ns
+        except FileNotFoundError:
+            continue
+    return versions
+
+
 async def run_deep_agent(
     task_query,
     session_id,
@@ -188,11 +199,15 @@ async def run_deep_agent(
         # 从挂起点恢复：输入是一个 Command，而不是新消息
         graph_input = Command(resume=resume)
 
+    research = None
+    # Count files produced by this run, excluding prior outputs in a reused session.
+    scoped = getattr(memory_strategy, "name", "") == "v5_scoped"
     final_answer = ""
     interrupted = False
     artifacts: list[str] = []
     status = "running"
     try:
+        previous_files = _file_versions(session_dir) if scoped else {}
         # astream 的每个 chunk 形如 {"节点名": {"messages": [...]}}。
         # LangGraph 原生图里节点是 supervisor / tools；DeepAgents 后端则是 model / tools。
         # 这里不依赖具体节点名，只看「最新一条 AIMessage」的语义，两个后端都能用。
@@ -212,6 +227,8 @@ async def run_deep_agent(
                         {"payload": payload},
                     )
                     continue
+                if isinstance(state, dict) and state.get("research"):
+                    research = state["research"]
                 if not state or "messages" not in state:
                     continue
                 messages = state.get("messages") or []
@@ -257,14 +274,24 @@ async def run_deep_agent(
             status = "empty"
         if status == "success" and memory_strategy is not None:
             try:
+                extra = {}
+                outputs = artifacts
+                if scoped:
+                    extra["research"] = research
+                    current = _file_versions(session_dir)
+                    outputs = [
+                        name for name in artifacts
+                        if name in current and previous_files.get(name) != current[name]
+                    ]
                 stored = await asyncio.to_thread(
                     memory_strategy.write_from_task,
                     user_id,
                     session_id,
                     task_query=task_query,
                     final_answer=final_answer,
-                    artifacts=artifacts,
+                    artifacts=outputs,
                     transcript="",
+                    **extra,
                 )
                 stored_count = len(stored) if stored else 0
                 monitor._emit(

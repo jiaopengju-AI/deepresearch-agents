@@ -240,6 +240,26 @@ async def list_memories(user_id: str = "default_user"):
     }
 
 
+class MemoryFeedback(BaseModel):
+    user_id: str
+    helpful: bool
+
+
+@app.put("/api/memory/{memory_id}/feedback")
+async def rate_memory(memory_id: str, body: MemoryFeedback):
+    from app.agent.memory.factory import get_memory_strategy
+
+    strategy = get_memory_strategy()
+    if not hasattr(strategy, "feedback"):
+        raise HTTPException(409, "当前记忆策略不支持反馈")
+    score = await asyncio.to_thread(
+        strategy.feedback, body.user_id, memory_id, body.helpful
+    )
+    if score is None:
+        raise HTTPException(404, "未找到可反馈的任务记忆")
+    return {"memory_id": memory_id, "importance": score}
+
+
 @app.delete("/api/memory/{memory_id}")
 async def delete_memory(memory_id: str):
     """删除一条记忆（遗忘权）。"""

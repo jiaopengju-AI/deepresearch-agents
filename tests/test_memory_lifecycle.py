@@ -167,3 +167,57 @@ def test_cycle_renewal_and_reset(tmp_path):
         assert store.get(item.id) is None
     finally:
         store.close()
+
+
+def test_scoring_and_feedback():
+    m = ScopedMemoryStrategy(MemoryManager(store=InMemoryMemoryStore()))
+    item = m.write_from_task(
+        "u",
+        "t",
+        task_query="请记住这次调研",
+        final_answer="结果",
+        artifacts=["a.pdf"],
+        research={"phase": "answered", "evidence": {"E001": {}}},
+    )[-1]
+    assert item.metadata["score_parts"] == dict(
+        completion=35, artifacts=30, intent=15, evidence=10
+    )
+    assert item.importance == 0.9
+    assert m.feedback("v", item.id, True) is None
+    assert m.feedback("u", item.id, True) == 1
+    assert m.feedback("u", item.id, True) == 1
+    assert m.feedback("u", item.id, False) == 0.9
+    assert write(m, "普通任务").importance == 0.20
+    partial = m.write_from_task(
+        "u",
+        "t",
+        task_query="不要记住",
+        final_answer="部分结果",
+        research={"phase": "partial"},
+    )[-1]
+    assert partial.importance == 0.15
+
+
+async def test_feedback_api(monkeypatch, tmp_path):
+    from app.agent.memory import factory
+    from app.agent.memory.store import SQLiteMemoryStore
+    from app.api.server import rate_memory, MemoryFeedback
+    from fastapi import HTTPException
+    import pytest
+
+    store = SQLiteMemoryStore(tmp_path / "feedback.db")
+    m = ScopedMemoryStrategy(MemoryManager(store=store))
+    monkeypatch.setattr(factory, "get_memory_strategy", lambda: m)
+    try:
+        item = write(m, "调研")
+        with pytest.raises(HTTPException) as error:
+            await rate_memory(item.id, MemoryFeedback(user_id="v", helpful=True))
+        assert error.value.status_code == 404
+        for _ in range(2):
+            result = await rate_memory(
+                item.id, MemoryFeedback(user_id="u", helpful=True)
+            )
+            assert result["importance"] == 0.30
+        assert store.get(item.id).importance == 0.30
+    finally:
+        store.close()

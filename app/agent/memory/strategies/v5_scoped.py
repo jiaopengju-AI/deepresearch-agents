@@ -6,6 +6,7 @@ import logging
 from datetime import datetime, timezone
 from threading import RLock
 from app.agent.memory.history import (
+    set_feedback,
     review,
     remember,
     prune,
@@ -197,6 +198,10 @@ class ScopedMemoryStrategy(LongTermMemoryStrategy):
             review(self.manager.store, user_id)
             return super().list_memories(user_id)
 
+    def feedback(self, user_id, memory_id, helpful):
+        with self._writer:
+            return set_feedback(self.manager.store, user_id, memory_id, helpful)
+
     def write_from_task(
         self,
         user_id,
@@ -206,11 +211,14 @@ class ScopedMemoryStrategy(LongTermMemoryStrategy):
         final_answer,
         artifacts=None,
         transcript="",
+        research=None,
     ):
         with self._writer:
-            return self._write(user_id, thread_id, task_query, final_answer, artifacts)
+            return self._write(
+                user_id, thread_id, task_query, final_answer, artifacts, research
+            )
 
-    def _write(self, user_id, thread_id, task_query, final_answer, artifacts):
+    def _write(self, user_id, thread_id, task_query, final_answer, artifacts, research):
         review(self.manager.store, user_id)
         stored = []
         _, operations = self.manager.retriever.parser.parse(task_query)
@@ -251,6 +259,7 @@ class ScopedMemoryStrategy(LongTermMemoryStrategy):
                 task_query,
                 final_answer,
                 artifacts or [],
+                research,
             )
         )
         prune(self.manager.store, user_id, stored[-1].id)

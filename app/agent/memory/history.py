@@ -91,7 +91,9 @@ def review(store, user):
         if decision == "retire":
             store.delete(item.id)
         elif decision == "renew":
-            item.metadata.update(reviewed_at=now.isoformat(), review_uses=item.use_count)
+            item.metadata.update(
+                reviewed_at=now.isoformat(), review_uses=item.use_count
+            )
             store.add(item)
 
 
@@ -115,7 +117,44 @@ def prune(store, user, keep):
         store.delete(item.id)
 
 
-def remember(store, encoder, user, thread, task, answer, artifacts):
+def score_parts(task, answer, artifacts, research):
+    """Integer points for auditability. Reserve ten for later feedback."""
+    work = research or {}
+    phase = work.get("phase")
+    completion = {"answered": 35, "partial": 15}.get(phase, 20) if answer.strip() else 0
+    explicit = bool(re.search("记住|长期保存|留档|以后还要用|下次继续|重点保留", task))
+    if re.search("不要|不用|不必|无需|别记|别保存", task):
+        explicit = False
+    return {
+        "completion": completion,
+        "artifacts": 30 if artifacts else 0,
+        "intent": 15 if explicit else 0,
+        "evidence": 10 if work.get("evidence") else 0,
+    }
+
+
+def set_feedback(store, user, memory_id, helpful):
+    item = store.get(memory_id)
+    if (
+        not item
+        or item.user_id != user
+        or item.type != MemoryType.EPISODIC
+        or item.is_expired()
+        or item.superseded_by
+    ):
+        return None
+    if item.metadata.get("policy") != "bounded-v1":
+        return None
+    if item.metadata.get("feedback") is helpful:
+        return item.importance
+    base = item.metadata.setdefault("base_points", round(item.importance * 100))
+    item.metadata["feedback"] = helpful
+    item.importance = min(100, base + (10 if helpful else 0)) / 100
+    store.add(item)
+    return item.importance
+
+
+def remember(store, encoder, user, thread, task, answer, artifacts, research=None):
     query = redact_pii(task).strip()
     result = fingerprint(answer.strip(), sorted(artifacts))
     key = "episode:" + fingerprint(user, thread, normalize_text(task), result)
@@ -144,6 +183,8 @@ def remember(store, encoder, user, thread, task, answer, artifacts):
         f"任务：{query[:240]}；产出：{redact_pii(', '.join(artifacts))[:100] or '无'}；"
         f"结论：{redact_pii(answer)[:120]}"
     )
+    parts = score_parts(task, answer, artifacts, research)
+    base = sum(parts.values())
     item = MemoryItem(
         id=key,
         user_id=user,
@@ -153,9 +194,11 @@ def remember(store, encoder, user, thread, task, answer, artifacts):
         normalized=key,
         content=content,
         ttl_days=get_settings().memory_history_days,
-        importance=0.75 if artifacts else 0.5,
+        importance=base / 100,
         metadata={
             "scope": "temporary",
+            "score_parts": parts,
+            "base_points": base,
             "policy": "bounded-v1",
             "result_hash": result,
             "query": query if len(query) <= 240 and query == task.strip() else "",
