@@ -3,10 +3,9 @@
 from __future__ import annotations
 
 import logging
-import re
 from hashlib import sha256
 
-from app.agent.memory.manager import redact_pii, task_supports_long_term_preference
+from app.agent.memory.preferences import PreferenceParser, dimensions, literal
 from app.agent.memory.multi_view import MultiViewMemoryRetriever, _REFERENCE_ID
 from app.agent.memory.store import SQLiteMemoryStore
 from app.config import get_settings
@@ -15,27 +14,22 @@ from app.retrieval.service import Collection, identity
 from app.retrieval.sync import digest
 from app.agent.memory.retriever import MemoryRetriever
 from app.agent.memory.schemas import MemoryItem, MemoryQuery, MemoryType
-from app.agent.memory.scope import is_temporary_instruction, requests_history
+from app.agent.memory.scope import requests_history
 from app.agent.memory.strategies.v3_long_term import LongTermMemoryStrategy
 
 logger = logging.getLogger(__name__)
-DIMENSIONS = {
-    "language": re.compile("中文|英文|英语|汉语|日语"),
-    "format": re.compile("表格|要点|列表|纯文本|分点|段落"),
-}
-REVOKE = re.compile("撤回|取消|忘掉|忘记|清除")
-
-
-def dimensions(text):
-    return {key for key, pattern in DIMENSIONS.items() if pattern.search(text)}
 
 
 class ScopedRetriever(MultiViewMemoryRetriever):
+    def __init__(self, store, embedder, **kwargs):
+        super().__init__(store, embedder, **kwargs)
+        self.parser = PreferenceParser(embedder)
+
     def eligible_items(self, query):
         return self.filter_scope(super().eligible_items(query), query)
 
     def filter_scope(self, items, query):
-        overrides = dimensions(query.query)
+        overrides, _ = self.parser.parse(query.query)
         active_keys = {
             item.metadata.get("key")
             for item in items
@@ -53,7 +47,10 @@ class ScopedRetriever(MultiViewMemoryRetriever):
             )
             and not (
                 item.type in (MemoryType.PROFILE, MemoryType.PROCEDURAL)
-                and overrides.intersection(dimensions(item.content))
+                and (
+                    item.metadata.get("key") in overrides
+                    or overrides.intersection(dimensions(item.content))
+                )
             )
         ]
 
@@ -166,35 +163,30 @@ class ScopedMemoryStrategy(LongTermMemoryStrategy):
         transcript="",
     ):
         stored = []
-        for clause in re.split(r"[，,。；;！!？?\n]", task_query):
-            if is_temporary_instruction(clause) or requests_history(clause):
-                continue
-            keys = dimensions(clause)
-            if len(keys) != 1:
-                continue
-            key = keys.pop()
-            # One stable slot per user and dimension; retries replace the same row.
+        _, operations = self.manager.retriever.parser.parse(task_query)
+        for key, value, revoke in operations:
             memory_id = "v5-" + sha256(f"{user_id}\0{key}".encode()).hexdigest()
-            if REVOKE.search(clause) and ("偏好" in clause or "默认" in clause):
+            if revoke:
                 current = self.manager.store.get(memory_id)
-                if current and set(DIMENSIONS[key].findall(clause)).intersection(
-                    DIMENSIONS[key].findall(current.content)
+                if current and (
+                    value == "*"
+                    or value in literal(current.content)[key]
+                    or current.metadata.get("value") == value
                 ):
                     self.manager.store.delete(memory_id)
                 continue
-            if not task_supports_long_term_preference(clause) or REVOKE.search(clause):
-                continue
-            value = redact_pii(clause.strip())[:500]
             item = MemoryItem(
                 id=memory_id,
                 user_id=user_id,
                 thread_id=thread_id,
                 type=MemoryType.PROFILE,
-                content=value,
+                content=f"默认使用{value}"
+                if key in ("format", "language")
+                else f"默认{value}",
                 normalized="preference:" + key,
                 source="explicit_user",
                 confidence=1,
-                metadata={"scope": "preference", "key": key},
+                metadata={"scope": "preference", "key": key, "value": value},
             )
             self.manager.store.add(item)
             stored.append(item)
