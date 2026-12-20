@@ -6,6 +6,7 @@ import logging
 from datetime import datetime, timezone
 from threading import RLock
 from app.agent.memory.history import (
+    review,
     remember,
     prune,
     retention,
@@ -170,6 +171,8 @@ class ScopedMemoryStrategy(LongTermMemoryStrategy):
         manager.retriever = ScopedRetriever(manager.store, embedder, view="routed")
 
     def read_for_task(self, user_id, thread_id, query, *, max_chars=1200):
+        with self._writer:
+            review(self.manager.store, user_id)
         request = MemoryQuery(user_id=user_id, query=query)
         retriever = self.manager.retriever
         # Stable defaults do not require a semantic match with the business topic.
@@ -189,6 +192,11 @@ class ScopedMemoryStrategy(LongTermMemoryStrategy):
         self.manager.store.mark_used(included)
         return block
 
+    def list_memories(self, user_id):
+        with self._writer:
+            review(self.manager.store, user_id)
+            return super().list_memories(user_id)
+
     def write_from_task(
         self,
         user_id,
@@ -203,6 +211,7 @@ class ScopedMemoryStrategy(LongTermMemoryStrategy):
             return self._write(user_id, thread_id, task_query, final_answer, artifacts)
 
     def _write(self, user_id, thread_id, task_query, final_answer, artifacts):
+        review(self.manager.store, user_id)
         stored = []
         _, operations = self.manager.retriever.parser.parse(task_query)
         for key, value, revoke in operations:

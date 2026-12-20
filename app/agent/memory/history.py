@@ -83,6 +83,18 @@ def retention(item, now):
     return (0.5 + 0.5 * item.importance) * 2 ** (-age / half)
 
 
+def review(store, user):
+    """Lazy review on the next interaction. Preserve original research date."""
+    now = datetime.now(timezone.utc)
+    for item in store.list(user):
+        decision = item.review_status(now)
+        if decision == "retire":
+            store.delete(item.id)
+        elif decision == "renew":
+            item.metadata.update(reviewed_at=now.isoformat(), review_uses=item.use_count)
+            store.add(item)
+
+
 def prune(store, user, keep):
     # Only episodes created under this policy are subject to destructive eviction.
     now = datetime.now(timezone.utc)

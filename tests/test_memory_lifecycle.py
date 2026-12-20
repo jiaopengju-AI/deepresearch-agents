@@ -141,3 +141,29 @@ def test_semantic_preferences_abstain_on_ties():
     parser = PreferenceParser(Encoder())
     assert parser.parse("以后讲给小朋友听")[1] == [("style", "通俗易懂", False)]
     assert not parser.parse("以后研究新能源产业")[1]
+
+
+def test_cycle_renewal_and_reset(tmp_path):
+    from datetime import datetime, timezone, timedelta
+    from app.agent.memory.store import SQLiteMemoryStore
+
+    store = SQLiteMemoryStore(tmp_path / "cycle.db")
+    m = ScopedMemoryStrategy(MemoryManager(store=store))
+    try:
+        item = write(m, "分析消费市场")
+        past = (datetime.now(timezone.utc) - timedelta(days=91)).isoformat()
+        item.created_at = past
+        store.add(item)
+        store.mark_used([item.id])
+        store.mark_used([item.id])
+        assert not store.get(item.id).is_expired()
+        m.read_for_task("u", "x", "新任务")
+        renewed = store.get(item.id)
+        assert renewed.metadata["review_uses"] == 2 and renewed.created_at == past
+        assert renewed.updated_at == item.updated_at
+        renewed.metadata["reviewed_at"] = past
+        store.add(renewed)
+        m.list_memories("u")
+        assert store.get(item.id) is None
+    finally:
+        store.close()
