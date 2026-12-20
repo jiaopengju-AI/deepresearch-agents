@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import logging
+from threading import RLock
+from app.agent.memory.history import remember
 from hashlib import sha256
 
 from app.agent.memory.preferences import PreferenceParser, dimensions, literal
@@ -136,6 +138,7 @@ class ScopedMemoryStrategy(LongTermMemoryStrategy):
 
     def __init__(self, manager, embedder=None):
         super().__init__(manager)
+        self._writer = RLock()
         manager.retriever = ScopedRetriever(manager.store, embedder, view="routed")
 
     def read_for_task(self, user_id, thread_id, query, *, max_chars=1200):
@@ -162,6 +165,10 @@ class ScopedMemoryStrategy(LongTermMemoryStrategy):
         artifacts=None,
         transcript="",
     ):
+        with self._writer:
+            return self._write(user_id, thread_id, task_query, final_answer, artifacts)
+
+    def _write(self, user_id, thread_id, task_query, final_answer, artifacts):
         stored = []
         _, operations = self.manager.retriever.parser.parse(task_query)
         for key, value, revoke in operations:
@@ -193,8 +200,14 @@ class ScopedMemoryStrategy(LongTermMemoryStrategy):
         # Keep task output for explicit history requests only. Never promote
         # generated conclusions or retrieved passages to user preferences.
         stored.append(
-            self.manager._write_temporary_history(
-                user_id, thread_id, task_query, final_answer, artifacts or []
+            remember(
+                self.manager.store,
+                self.manager.retriever.embedder,
+                user_id,
+                thread_id,
+                task_query,
+                final_answer,
+                artifacts or [],
             )
         )
         return stored

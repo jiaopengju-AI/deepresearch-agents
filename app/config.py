@@ -118,6 +118,7 @@ class Settings(BaseSettings):
     # ---- Agent / 版本开关 ----
     agent_version: Literal["v1", "v2", "v3"] = "v2"
     context_strategy: Literal["v1", "v2", "v3", "v4", "v5"] = "v2"
+    memory_dedup_cosine: float = Field(default=0.92, ge=0, le=1)
     memory_strategy: Literal["v1", "v2", "v3", "v4", "v5"] = "v2"
     prompt_version: Literal["v1", "v2", "v3"] = "v2"
 

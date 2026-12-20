@@ -1,0 +1,100 @@
+"""Conservative episodic deduplication within one user's thread."""
+
+import json
+import logging
+import re
+from hashlib import sha256
+
+import numpy as np
+
+from app.config import get_settings
+from .manager import normalize_text, redact_pii
+from .preferences import unit
+from .schemas import MemoryItem, MemoryType
+
+logger = logging.getLogger(__name__)
+GUARDS = re.compile(
+    r"[a-z]+(?:[-_]\w*?[0-9]+)*|[-+]?\d+(?:\.\d+)?%?|营收|营业收入|利润|毛利|销量|销售额|退货率|退款率|华[东西南北]|东北|西北|西南|增长|下降|减少|上升|下跌|不|无|未|禁止|排除|仅|超过|低于|去年|今年|上月|本月|[一二三四五六七八九十]+[月年季度]",
+    re.I,
+)
+
+
+def fingerprint(*parts):
+    return sha256(json.dumps(parts, ensure_ascii=False).encode()).hexdigest()
+
+
+def anchors(text):
+    return GUARDS.findall(text.lower().replace("营业收入", "营收"))
+
+
+def duplicate(records, query, result, encoder):
+    if encoder is None or len(query) > 240 or len(query) < 5:
+        return None
+    guards = anchors(query)
+    pool = [
+        r
+        for r in records
+        if r.metadata.get("result_hash") == result
+        and r.metadata.get("query")
+        and anchors(r.metadata["query"]) == guards
+    ][:32]
+    if not pool:
+        return None
+    try:
+        vectors = unit(encoder.embed([query] + [r.metadata["query"] for r in pool]))
+        scores = vectors[1:] @ vectors[0]
+        idx = int(np.argmax(scores))
+        if scores[idx] >= get_settings().memory_dedup_cosine:
+            return pool[idx]
+    except Exception:
+        logger.warning(
+            "History encoder unavailable, using exact identity", exc_info=True
+        )
+    return None
+
+
+def remember(store, encoder, user, thread, task, answer, artifacts):
+    query = redact_pii(task).strip()
+    result = fingerprint(answer.strip(), sorted(artifacts))
+    key = "episode:" + fingerprint(user, thread, normalize_text(task), result)
+    exact = store.find_by_normalized(user, key)
+    if exact and not exact.is_expired():
+        return exact
+    records = sorted(
+        (
+            r
+            for r in store.list(user)
+            if r.type == MemoryType.EPISODIC
+            and r.thread_id == thread
+            and not r.is_expired()
+        ),
+        key=lambda r: r.updated_at,
+        reverse=True,
+    )
+    match = (
+        duplicate(records, query, result, encoder)
+        if query == task.strip() and answer.strip()
+        else None
+    )
+    if match:
+        return match
+    content = (
+        f"任务：{query[:240]}；产出：{redact_pii(', '.join(artifacts))[:100] or '无'}；"
+        f"结论：{redact_pii(answer)[:120]}"
+    )
+    item = MemoryItem(
+        id=key,
+        user_id=user,
+        thread_id=thread,
+        type=MemoryType.EPISODIC,
+        source="task",
+        normalized=key,
+        content=content,
+        metadata={
+            "scope": "temporary",
+            "result_hash": result,
+            "query": query if len(query) <= 240 and query == task.strip() else "",
+        },
+    )
+    store.add(item)
+    return item

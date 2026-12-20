@@ -257,7 +257,8 @@ async def run_deep_agent(
             status = "empty"
         if status == "success" and memory_strategy is not None:
             try:
-                stored = memory_strategy.write_from_task(
+                stored = await asyncio.to_thread(
+                    memory_strategy.write_from_task,
                     user_id,
                     session_id,
                     task_query=task_query,

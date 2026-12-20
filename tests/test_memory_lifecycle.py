@@ -33,3 +33,34 @@ def test_ambiguous_intent():
         "他说“以后都用英文”",
     ]:
         assert not parser.parse(q)[1]
+
+
+class SameMeaning:
+    def embed(self, texts):
+        return [[1.0, 0.0] for _ in texts]
+
+
+def test_semantic_merge_and_conflict_boundaries():
+    m = ScopedMemoryStrategy(MemoryManager(store=InMemoryMemoryStore()), SameMeaning())
+    a = write(m, "查华东2025年营收")
+    b = write(m, "请查询华东2025年的营收情况")
+    assert a.id == b.id
+    for q in [
+        "查华东2025年利润",
+        "查华北2025年营收",
+        "查华东2024年营收",
+        "不查华东2025年营收",
+    ]:
+        assert write(m, q).id != a.id
+    assert write(m, a.metadata["query"], user="v").id != a.id
+    assert write(m, a.metadata["query"], thread="other").id != a.id
+    assert write(m, "查华东2025年营收", "修正").id != a.id
+    assert write(m, "比较AB-12条款").id != write(m, "比较CD-12条款").id
+
+
+def test_offline_exact_and_full_answer():
+    m = ScopedMemoryStrategy(MemoryManager(store=InMemoryMemoryStore()))
+    a = write(m, "研究退货政策", "x" * 121)
+    assert write(m, "研究退货政策", "x" * 121).id == a.id
+    assert write(m, "研究退货政策", "x" * 121 + "y").id != a.id
+    assert write(m, "调研退货政策", "x" * 121).id != a.id
