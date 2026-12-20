@@ -1,5 +1,7 @@
 """Conservative episodic deduplication within one user's thread."""
 
+from datetime import datetime, timezone
+from math import log2
 import json
 import logging
 import re
@@ -53,6 +55,37 @@ def duplicate(records, query, result, encoder):
     return None
 
 
+def retention(item, now):
+    """Half-life grows with actual injections, with bounded reinforcement."""
+    if item.type != MemoryType.EPISODIC:
+        return 1.0
+    last = datetime.fromisoformat(item.last_used_at or item.created_at)
+    age = max(0.0, (now - last).total_seconds() / 86400)
+    reinforcement = 1 + min(2.0, log2(1 + item.use_count) / 2)
+    half = get_settings().memory_half_life_days * reinforcement
+    return (0.5 + 0.5 * item.importance) * 2 ** (-age / half)
+
+
+def prune(store, user, keep):
+    # Only episodes created under this policy are subject to destructive eviction.
+    now = datetime.now(timezone.utc)
+    candidates = []
+    for item in store.list(user):
+        if (
+            item.type != MemoryType.EPISODIC
+            or item.metadata.get("policy") != "bounded-v1"
+            or item.id == keep
+        ):
+            continue
+        if item.is_expired():
+            store.delete(item.id)
+        else:
+            candidates.append(item)
+    candidates.sort(key=lambda x: (retention(x, now), x.created_at), reverse=True)
+    for item in candidates[get_settings().memory_history_limit - 1 :]:
+        store.delete(item.id)
+
+
 def remember(store, encoder, user, thread, task, answer, artifacts):
     query = redact_pii(task).strip()
     result = fingerprint(answer.strip(), sorted(artifacts))
@@ -90,8 +123,11 @@ def remember(store, encoder, user, thread, task, answer, artifacts):
         source="task",
         normalized=key,
         content=content,
+        ttl_days=get_settings().memory_history_days,
+        importance=0.75 if artifacts else 0.5,
         metadata={
             "scope": "temporary",
+            "policy": "bounded-v1",
             "result_hash": result,
             "query": query if len(query) <= 240 and query == task.strip() else "",
         },

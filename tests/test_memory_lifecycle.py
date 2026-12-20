@@ -64,3 +64,44 @@ def test_offline_exact_and_full_answer():
     assert write(m, "研究退货政策", "x" * 121).id == a.id
     assert write(m, "研究退货政策", "x" * 121 + "y").id != a.id
     assert write(m, "调研退货政策", "x" * 121).id != a.id
+
+
+def test_forgetting_sqlite_and_outbox(tmp_path, monkeypatch):
+    from datetime import datetime, timezone, timedelta
+    from app.agent.memory.store import SQLiteMemoryStore
+    from app.config import get_settings
+    from app.agent.memory.history import retention
+
+    settings = get_settings()
+    monkeypatch.setattr(settings, "memory_history_limit", 2)
+    monkeypatch.setattr(settings, "vector_backend", "qdrant")
+    store = SQLiteMemoryStore(tmp_path / "m.db")
+    m = ScopedMemoryStrategy(MemoryManager(store=store))
+    try:
+        a = write(m, "以后用中文")
+        b = write(m, "第二次任务")
+        other = write(m, "其他人的任务", user="v")
+        now = datetime.now(timezone.utc)
+        b.created_at = (now - timedelta(days=30)).isoformat()
+        store.update(b)
+        store.mark_used([a.id])
+        assert retention(store.get(a.id), now) > retention(b, now)
+        store.acknowledge_vectors(store.pending_vectors("x", 64))
+        c = write(m, "第三次任务")
+        assert store.get(b.id) is None and store.get(other.id)
+        assert b.id in {row["memory_id"] for row in store.pending_vectors("x", 64)}
+        a.created_at = (now - timedelta(days=90, seconds=1)).isoformat()
+        store.update(a)
+        assert store.get(a.id).is_expired()
+        write(m, "第四次任务")
+        assert not store.get(a.id) and store.get(c.id)
+        assert len(store.preferences("u")) == 1
+    finally:
+        store.close()
+
+
+def test_budget_skipped_items_not_reinforced():
+    m = ScopedMemoryStrategy(MemoryManager(store=InMemoryMemoryStore()))
+    write(m, "以后用中文表格")
+    assert not m.read_for_task("u", "t", "查询", max_chars=1)
+    assert all(i.use_count == 0 for i in m.manager.store.list("u"))

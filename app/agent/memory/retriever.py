@@ -75,7 +75,7 @@ class MemoryRetriever:
         return ranked[: query.top_k]
 
     @staticmethod
-    def format_block(hits: list[tuple[MemoryItem, float]], max_chars: int = 1200) -> str:
+    def format_block(hits: list[tuple[MemoryItem, float]], max_chars: int = 1200, *, included: list[str] | None = None) -> str:
         """把记忆格式化成可注入 prompt 的块。"""
         if not hits:
             return ""
@@ -86,6 +86,8 @@ class MemoryRetriever:
             line = f"[M{index}][{item.type.value}][{item.updated_at[:10]}]{scope} {item.content}"
             if used + len(line) > max_chars:
                 break
+            if included is not None:
+                included.append(item.id)
             lines.append(line)
             used += len(line)
         lines.append("</memory>")

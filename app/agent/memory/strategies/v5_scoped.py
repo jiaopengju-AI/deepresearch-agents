@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import logging
+from datetime import datetime, timezone
 from threading import RLock
-from app.agent.memory.history import remember
+from app.agent.memory.history import remember, prune, retention
 from hashlib import sha256
 
 from app.agent.memory.preferences import PreferenceParser, dimensions, literal
@@ -74,6 +75,21 @@ class ScopedRetriever(MultiViewMemoryRetriever):
         ]
 
     def retrieve(self, query):
+        if not requests_history(query.query) or _REFERENCE_ID.search(
+            query.query.lower()
+        ):
+            return self._retrieve(query)
+        pool = self._retrieve(query.model_copy(update={"top_k": max(20, query.top_k)}))
+        now = datetime.now(timezone.utc)
+        # Preserve cross-encoder order as the relevance prior.
+        ranked = sorted(
+            enumerate(pool),
+            key=lambda pair: (0.4 + 0.6 * retention(pair[1][0], now)) / (5 + pair[0]),
+            reverse=True,
+        )
+        return [hit for _, hit in ranked[: query.top_k]]
+
+    def _retrieve(self, query):
         if get_settings().vector_backend != "qdrant" or _REFERENCE_ID.search(
             query.query.lower()
         ):
@@ -152,8 +168,14 @@ class ScopedMemoryStrategy(LongTermMemoryStrategy):
         }
         if not hits:
             return ""
-        self.manager.store.mark_used(list(hits))
-        return MemoryRetriever.format_block(list(hits.values()), max_chars=max_chars)
+        included = []
+        block = MemoryRetriever.format_block(
+            list(hits.values()), max_chars=max_chars, included=included
+        )
+        if not included:
+            return ""
+        self.manager.store.mark_used(included)
+        return block
 
     def write_from_task(
         self,
@@ -210,4 +232,5 @@ class ScopedMemoryStrategy(LongTermMemoryStrategy):
                 artifacts or [],
             )
         )
+        prune(self.manager.store, user_id, stored[-1].id)
         return stored

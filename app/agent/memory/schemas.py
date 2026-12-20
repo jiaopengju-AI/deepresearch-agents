@@ -60,6 +60,9 @@ class MemoryItem(BaseModel):
         if not self.ttl_days:
             return False
         created = datetime.fromisoformat(self.created_at)
+        if self.metadata.get("policy") == "bounded-v1":
+            age = datetime.now(timezone.utc) - created
+            return age.total_seconds() >= self.ttl_days * 86400
         age_days = (datetime.now(timezone.utc) - created).days
         return age_days > self.ttl_days
 
