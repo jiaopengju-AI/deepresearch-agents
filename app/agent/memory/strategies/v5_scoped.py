@@ -5,7 +5,13 @@ from __future__ import annotations
 import logging
 from datetime import datetime, timezone
 from threading import RLock
-from app.agent.memory.history import remember, prune, retention
+from app.agent.memory.history import (
+    remember,
+    prune,
+    retention,
+    metrics,
+    matches_metrics,
+)
 from hashlib import sha256
 
 from app.agent.memory.preferences import PreferenceParser, dimensions, literal
@@ -39,10 +45,16 @@ class ScopedRetriever(MultiViewMemoryRetriever):
             if item.metadata.get("scope") == "preference"
         }
         history = requests_history(query.query)
+        requested = (
+            metrics(query.query)
+            if history and not _REFERENCE_ID.search(query.query.lower())
+            else set()
+        )
         return [
             item
             for item in items
             if (history or item.type != MemoryType.EPISODIC)
+            and matches_metrics(item, requested)
             and not (
                 item.type in (MemoryType.PROFILE, MemoryType.PROCEDURAL)
                 and item.metadata.get("scope") != "preference"

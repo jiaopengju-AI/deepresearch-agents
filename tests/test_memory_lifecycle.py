@@ -105,3 +105,39 @@ def test_budget_skipped_items_not_reinforced():
     write(m, "以后用中文表格")
     assert not m.read_for_task("u", "t", "查询", max_chars=1)
     assert all(i.use_count == 0 for i in m.manager.store.list("u"))
+
+
+def test_history_query_metric_guard():
+    import numpy as np
+
+    class Encoder:
+        def embed(self, texts):
+            return np.ones((len(texts), 1))
+
+        def embed_query(self, text):
+            return np.ones(1)
+
+    m = ScopedMemoryStrategy(MemoryManager(store=InMemoryMemoryStore()), Encoder())
+    write(m, "查华东2025年营收")
+    write(m, "查华东2025年利润")
+    block = m.read_for_task("u", "x", "回顾上次营业收入")
+    assert "营收" in block and "利润" not in block
+    both = m.read_for_task("u", "x", "回顾上次营收和利润")
+    assert "营收" in both and "利润" in both
+
+
+def test_semantic_preferences_abstain_on_ties():
+    from app.agent.memory.preferences import EXAMPLES
+    import numpy as np
+
+    class Encoder:
+        def embed(self, texts):
+            if len(texts) > 1:
+                return np.repeat(np.eye(len(EXAMPLES)), 2, axis=0)
+            if "小朋友" in texts[0]:
+                return [np.eye(len(EXAMPLES))[2]]
+            return np.ones((1, len(EXAMPLES)))
+
+    parser = PreferenceParser(Encoder())
+    assert parser.parse("以后讲给小朋友听")[1] == [("style", "通俗易懂", False)]
+    assert not parser.parse("以后研究新能源产业")[1]

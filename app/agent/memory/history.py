@@ -29,6 +29,22 @@ def anchors(text):
     return GUARDS.findall(text.lower().replace("营业收入", "营收"))
 
 
+METRICS = re.compile(
+    "毛利率|净利率|净利润|毛利润|毛利|利润|营收|销量|销售额|退货率|退款率"
+)
+
+
+def metrics(text):
+    return set(METRICS.findall(text.replace("营业收入", "营收")))
+
+
+def matches_metrics(item, requested):
+    if not requested or item.type != MemoryType.EPISODIC:
+        return True
+    known = metrics(item.metadata.get("query") or "")
+    return not known or not known.isdisjoint(requested)
+
+
 def duplicate(records, query, result, encoder):
     if encoder is None or len(query) > 240 or len(query) < 5:
         return None
@@ -38,6 +54,7 @@ def duplicate(records, query, result, encoder):
         for r in records
         if r.metadata.get("result_hash") == result
         and r.metadata.get("query")
+        and metrics(r.metadata["query"]) == metrics(query)
         and anchors(r.metadata["query"]) == guards
     ][:32]
     if not pool:
