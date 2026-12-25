@@ -23,7 +23,7 @@ from langgraph.graph import END, START, StateGraph
 from langgraph.types import interrupt
 from pydantic import ValidationError
 
-from app.agent.context.hooks import compress_for_model
+from app.agent.context.hooks import build_context
 from app.agent.context.strategies.v4_evidence import ARTIFACT_KEY
 from app.agent.graph import research
 from app.agent.graph.state import AgentState
@@ -142,16 +142,10 @@ def build_supervisor_graph(
             finish = work["calls"] >= settings.research_max_calls or work["stalled"] >= 2
             if finish:
                 work = {**work, "phase": "partial"}
-            history = await asyncio.to_thread(
-                research.model_view, history, work, settings.research_max_calls,
-                settings.context_soft_tokens, semantic=settings.vector_backend == "qdrant",
-            )
-            prompt += research.GUIDANCE
-            if finish:
                 prompt += "当前已停止取证。只给出阶段性结论，逐项说明缺失依据。"
-        messages, _ = await compress_for_model(
+        messages, _ = await build_context(
             history, system_prompt=prompt, tools=[] if finish else model_tools,
-            version=context_version,
+            version=context_version, work=work if v5 else None,
         )
         response = await invoke_model(model if finish else llm, messages)
         if not v5:
@@ -159,15 +153,8 @@ def build_supervisor_graph(
         if finish and response.tool_calls:
             response = AIMessage(content="取证已停止，当前证据不足以完成研究。")
         if not response.tool_calls and not finish:
-            unresolved = any(
-                item["status"] != "returned" and not any(
-                    other["status"] == "returned" and other["objective"] == item["objective"]
-                    and other["target"] == item["target"]
-                    for other in work["tasks"].values()
-                )
-                for item in work["tasks"].values()
-            )
-            work = {**work, "phase": "partial" if unresolved else "answered"}
+            phase = "partial" if research.open_gaps(work) else "answered"
+            work = {**work, "phase": phase}
         return {"messages": [response], "research": work}
 
     async def _run_call(call: dict, decisions: dict[str, dict], request_id: str = "") -> ToolMessage:
@@ -243,7 +230,11 @@ def build_supervisor_graph(
                 if work["calls"] + i >= settings.research_max_calls:
                     blocked[i] = _error_message(call, "LIMIT", "调用预算耗尽")
                 elif call["id"] in seen_ids or signature in seen or research.repeated(work, call):
-                    blocked[i] = _error_message(call, "REPEATED", "已请求相同操作，请复用结果")
+                    prior = research.prior_result(work, call)
+                    refs = ", ".join(prior["refs"][:5]) if prior else ""
+                    blocked[i] = _error_message(
+                        call, "REPEATED", f"已请求相同操作，请复用结果 {refs}".strip()
+                    )
                 seen.add(signature)
                 seen_ids.add(call["id"])
 
@@ -303,7 +294,11 @@ def build_supervisor_graph(
                 missing = [ref for ref in assignment.depends_on if ref not in work["evidence"]]
                 if missing:
                     return _error_message(call, "DEPENDENCY_MISSING", "请先获取证据：" + ", ".join(missing))
-                args = {**call["args"], "description": assignment.briefing(work["evidence"])}
+                notes = research.previous_work(work, assignment)
+                args = {
+                    **call["args"],
+                    "description": assignment.briefing(work["evidence"], notes),
+                }
                 call = {**call, "args": args}
                 try:
                     return await asyncio.wait_for(

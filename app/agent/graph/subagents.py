@@ -16,10 +16,10 @@ import logging
 from typing import Any
 
 from langchain_core.messages import AIMessage, AnyMessage
-from langgraph.graph import END, START, StateGraph
+from langgraph.graph import START, StateGraph
 from langgraph.prebuilt import ToolNode, tools_condition
 
-from app.agent.context.hooks import compress_for_model
+from app.agent.context.hooks import build_context
 from app.agent.context.strategies.v4_evidence import raw_observations
 from app.agent.graph.state import AgentState
 from app.agent.model_budget import invoke_model
@@ -83,9 +83,9 @@ def build_subagent(
     llm = bind_tools(model, tools)
 
     async def call_model(state: AgentState):
-        messages, _ = await compress_for_model(
+        messages, _ = await build_context(
             state.get("messages", []), system_prompt=system_prompt,
-            tools=tools, version=context_version,
+            tools=tools, version=context_version, expert=name,
         )
         response = await invoke_model(llm, messages)
         return {"messages": [response]}
